@@ -16,10 +16,11 @@ end
 local name,world=identity()
 while not name do mq.delay(500); name,world=identity() end
 local path=mq.configDir..'/'..name:lower()..'-'..world
-local config=path..'.lua'
+local config=path..'-v2.lua'
+local source=fs.attributes(config) and config or path..'.lua'
 local saved
-if fs.attributes(config) then
-    local data,reason=loadfile(config)
+if fs.attributes(source) then
+    local data,reason=loadfile(source)
     if not data then error('Cannot read the Bidwatch profile. Preserving it. '..tostring(reason)) end
     saved=data()
     assert(type(saved)=='table','Invalid Bidwatch profile')
@@ -58,7 +59,7 @@ local function save()
 end
 
 local pages={live='Live',bid='Bid',rules='Rules',ledger='Ledger',officers='Officers',
-    roster='Roster',intake='Intake',settings='My view',new='New lot'}
+    review='Review',unrolled='Unrolled',intake='Intake',settings='My view',new='New lot'}
 local function command(verb,...)
     verb=(verb or ''):lower()
     if verb=='' then s.visible=not s.visible; return end
@@ -68,17 +69,17 @@ local function command(verb,...)
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
     elseif pages[verb] then
         s.page=pages[verb]
-        if verb=='new' then panel.item=plain(table.concat({...},' ')) end
+        if verb=='new' then panel:prepare(plain(table.concat({...},' '))) end
         if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)) end
     elseif verb=='save' then s.dirty=true;save()
-    else s.message='Use /bidwatch desk, board, mini, new, bid, intake, rules, roster, officers, ledger or settings.' end
+    else s.message='Use /bidwatch desk, board, mini, new, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
 
 mq.bind('/bidwatch',command)
 mq.imgui.init('Bidwatch',function() panel:render() end)
 mq.event('BidwatchIncoming','#*#',function(line)
     s.now=now()
-    s:line(line,locate)
+    s:line(line,locate,mq.ExtractLinks,mq.ParseItemLink)
 end,{keepLinks=true})
 
 local checkAt,saveAt,sendAt=0,0,0

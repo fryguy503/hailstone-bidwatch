@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
+VERSION = '0.2.0'
 
 
 def main():
@@ -24,12 +25,12 @@ def main():
         (package / 'LICENSE').write_bytes(license_text.encode('utf-8'))
         subprocess.run([
             sys.executable, str(maker), '--name', 'Bidwatch', '--kind', 'script',
-            '--version', '0.1.0', '--caps', 'read,commands,chat,events,ui',
+            '--version', VERSION, '--caps', 'read,commands,chat,events,ui',
             '--author', 'Fryguy', '--required-tlos', 'none', '--suggested-tlos', 'none',
             '--description', 'Raid loot, DKP auctions, independent officer review and player bids.',
             '--dir', str(package), '--out', str(OUT)
         ], check=True)
-        file = OUT / 'Bidwatch-0.1.0.zip'
+        file = OUT / f'Bidwatch-{VERSION}.zip'
         manifest = OUT / 'hailstone-addon.txt'
         if sha256(file.read_bytes()).hexdigest() not in manifest.read_text(encoding='utf-8').lower():
             raise SystemExit('Package checksum mismatch')
@@ -40,7 +41,7 @@ def main():
                 if archive.read(p.name) != p.read_bytes():
                     raise SystemExit('Package differs from source')
         shutil.copy2(manifest, ROOT / 'hailstone-addon.txt')
-        kit = OUT / 'Bidwatch-0.1.0-local-kit.zip'
+        kit = OUT / f'Bidwatch-{VERSION}-local-kit.zip'
         with ZipFile(kit, 'w') as archive:
             for entry in [file, manifest, ROOT / 'README.md', ROOT / 'LICENSE', ROOT / 'tools' / 'report.py']:
                 archive.write(entry, 'tools/report.py' if entry.name == 'report.py' else entry.name)

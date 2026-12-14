@@ -2,14 +2,14 @@
 
 Run concurrent loot auctions on Hailstone. Each character can choose an Auction desk, Multi-lot board or Raid mini while the same bids, clocks and officer records stay active.
 
-Version 0.1.0 is an unsigned local development build. It has offline tests against Lua 5.4 and 5.5. A live raid and server allowlist check are still needed. The script uses Hailstone's Lua and ImGui APIs. It does not modify the client, server, inventory or an external DKP database.
+Version 0.2.0 is an unsigned local development build. It has offline tests against Lua 5.4 and 5.5. A live raid and server allowlist check are still needed. The script uses Hailstone's Lua and ImGui APIs. It does not modify the client, server, inventory or an external DKP database.
 
 ## Try it
 
-1. Extract the **contents** of `Bidwatch-0.1.0.zip` into a new `scripts/lua/Bidwatch/` directory under Hailstone's own data folder. Verify that `scripts/lua/Bidwatch/init.lua` exists. For a source checkout, the contents of `addon/` go in the same directory.
+1. Extract the **contents** of `Bidwatch-0.2.0.zip` into a new `scripts/lua/Bidwatch/` directory under Hailstone's own data folder. Verify that `scripts/lua/Bidwatch/init.lua` exists. For a source checkout, the contents of `addon/` go in the same directory.
 2. Once in world, run `/lua run Bidwatch`. The host must permit scripts and the read, commands, events, chat and UI capabilities. Use `/bidwatch` to show or hide the panel. Enable autorun in Scripts if desired.
 3. For a private rehearsal, leave automatic chat sending off. Choose **New lot**, enter an item and open it. Under **Intake**, enter a test sender, Main, and an offer of 45. Record it. Return to **Live**, switch layouts, then close and review. The default single qualifying bid costs the 20 DKP minimum. Use a disposable character profile for test data.
-4. Add accounts under **Roster** before testing Main Trio, Alt or balance enforcement. Turn on **Rules → Eligibility → Require a registered account** for a real DKP roster. In casual mode a player missing from the roster can bid for themselves as Main without a balance check.
+4. Try a second test using a made-up MT or Alt offer. Close it and check **Review**. Verify it against your guild records or exclude it to recalculate the winner. For your real raid, have players check DKP on your normal site.
 
 The opening and result calls are off initially. Use **Rules → Timers** to allow sending from this character. Bid, pass, officer proposal and report-sharing buttons can send chat independently of that setting. The game can refuse or delay chat. Check that messages arrived.
 
@@ -23,7 +23,7 @@ The opening and result calls are off initially. Use **Rules → Timers** to allo
 | `/bidwatch settings` | Startup layout, automatic switching, accents, spacing, alerts, quick bids and confirmations |
 | `/bidwatch new Item name` | New lot form with a name filled in |
 | `/bidwatch bid 6` | Bid form for lot 6 |
-| `/bidwatch rules`, `roster`, `officers`, `intake`, `ledger`, `live` | Open the named page |
+| `/bidwatch rules`, `unrolled`, `review`, `officers`, `intake`, `ledger`, `live` | Open the named page |
 | `/bidwatch save`, `/bidwatch hide` | Save now or hide the window without stopping the clocks |
 
 For automatic switching, set Mini at or below 1 and Board at or above 3 with Auction desk as the base view. The board threshold wins if the thresholds overlap. Choosing a view manually disables both thresholds. Each view has its own window size and position. Presets under **My view** apply only to this character.
@@ -43,34 +43,44 @@ Players can send plain messages without installing Bidwatch. Always use the lot 
 /tell Nara !pass 6
 ```
 
-These are separate examples. Higher-only revisions will reject a lower offer. An ordinary public bid might be `/rsay !bid 7 90 Main`. Omit the recipient when bidding for the sending character. The parser accepts the tag before or after the amount. It checks the declared tier and ownership. A rejected edit leaves the previous valid offer in place.
+These are separate examples. Higher-only revisions will reject a lower offer. An ordinary public bid might be `/rsay !bid 7 90 Main`. Omit the recipient when bidding for the sending character. The parser accepts the tag before or after the amount. It checks the message format. Officers check the declaration and recipient. A rejected edit leaves the previous valid offer in place.
 
-The **Bid** page can fill in a recognized opening announcement. Verify the sender, channel, lot and officers before sending. Incoming suggestions expire after the initial duration. Enter a lot manually during an extension. **Withdraw last bid** uses its original destination. With two officers, verify both receipts. A queued message still needs confirmation from its recipient.
+The **Bid** page can fill in a recognized opening announcement. Verify the sender, channel, lot and officers before sending. Incoming suggestions expire after the initial duration. Enter a lot manually during an extension. **Withdraw #** sends a pass to the original destination of that numbered offer. Each lot has its own shortcut for the current session. With two officers, verify both receipts. A queued message still needs confirmation from its recipient.
 
-## Player accounts and DKP
+## External DKP and officer review
 
-Each account has one main or exactly three mains plus any linked alts. The three mains share one priority tier and one DKP balance. Linked alts draw on the same pool. One player may have one active offer per lot, with separate holds across simultaneous items. Losing, passing or cancelling releases the affected hold. Awards charge the final cost. Balances are local to each monitor.
+Use your guild's usual DKP site to check points and eligibility. Add its public HTTPS address under **My view** if you want it visible in the bid and review forms. That address stays local. Bidwatch never contacts the site, links characters, imports balances, reserves points, deducts points or updates a guild database. The ledger records the agreed price for the officer who posts results.
 
-**Roster → Paste roster or balances** accepts up to 200 comma- or tab-separated rows, without headings or quoting. Use spaces or plus signs between character names within a cell. The fields in order are owner, DKP, mains, alts and attendance percent. The last three are optional. A blank optional cell keeps an existing setting. Edit an account directly to clear its alts.
+Each sending character gets an independent bid on each lot. A revision changes that sender's offer. Pass removes it. Any character can claim Main, MT (Main Trio) or Alt. At close, officers must check each MT or Alt declaration and each bid for another recipient, including losing offers. Open **Review** to find pending lots. Verify the sender and recipient, or exclude the offer. The winner and payable price are recalculated after an exclusion. **Exclude an ineligible bid** on the lot also covers incorrect ordinary Main offers. Review again after reopening.
 
-```text
-Mira,160,Mira Kestrel Thorne,Tavi Nox,95
-Lyra,200
-```
+No local record can decide whether two characters belong to the same person or whether someone has sufficient DKP across simultaneous auctions. Officers check those cases externally. The default Alt policy is unrestricted. Optional caps, ranking penalties and main-first rules apply to declared bids.
 
-An invalid row rejects the entire batch. Accounts with active bids or passes are locked until their lots are settled. **Ledger → Start next night** requires every lot to be resolved. It clears the queue, holds, passes and nightly win counters while keeping the roster, balances, profiles and ledger.
+## Collect loot from officer chat
+
+1. Join a dedicated chat channel. Open **Officers**, enter its exact name and your current local channel number, check **Use for officer communication** and save the mapping. Link collection is enabled by default once a channel is mapped. You can restrict it to the two named officers.
+2. Post one or more real game item links there. Each supported link goes to **Unrolled**, including multiple copies of the same item. Plain-text names, tells and other channels are ignored. **Skip duplicate unrolled item IDs** is optional. Use it only when reposts should be treated as duplicates.
+3. **Bid setup** fills the item and lets you choose the method, channels, minimum and clock. **Queue** saves the item with the current rules. **Release** sets one copy aside locally and sends nothing. **Restore** makes that copy available again. Releasing an item is separate from a bidder's `!pass`.
+4. Removing a queued copy or cancelling its auction returns it to Unrolled. Confirmed awards are linked to the ledger. Capturing an item never starts a timer or announces it to the raid. Inbox entries stay local to that character and are limited to 500 per night. A new night clears the inbox and queue, so finish outstanding items first.
+
+## Simultaneous channels
+
+Every open item has its own lot number, set of accepted channels, announcement channel and clock. For example, open lot 6 using private tells and raid calls, then lot 7 using Open DKP in raid chat, then lot 8 using Open DKP in a named RaidBids channel with guild calls. In **New lot** uncheck any intake sources you do not want for that item. A mapped named channel can have a different number on each client. Verify its current slot after reconnecting.
+
+A bid or pass must include the lot number and arrive on one of its accepted channels. The same sender can bid on all three lots. `!pass 7` in raid chat withdraws only lot 7. The channel filter changes the visible list while every lot continues to run. Keep lot numbers unique across simultaneous auctions.
+
+**Ledger → Start next night** requires every open or review lot to be settled first. It keeps past awards and saved settings. Win counts apply to the sending character for the current night.
 
 ## Auction rules
 
-**Save rules** applies to future lots. Queue entries take a snapshot when opened. **Profiles** stores named copies of the saved rules. A loaded profile is a draft until saved.
+**Save rules** applies to future lots. Queue entries preserve their settings at the time they are queued. **Profiles** stores named copies of the saved rules. A loaded profile is a draft until saved.
 
 | Method | Selection and charge |
 | --- | --- |
 | Sealed second price, proxy maximum | Private maximum. Price is the next qualifying score above the runner-up in the same tier, capped at the offer. The only qualifying bidder pays the floor |
 | Sealed first price, open DKP | Highest eligible offer pays its bid. Private revisions use the bidder's prior offer. Public raises compete with the leader in that tier |
 | Platinum | Open bidding with a price in pp. No in-game coin transfer |
-| Fixed, percentage, attendance | Highest available DKP, or attendance-adjusted DKP. Charge the minimum or the rounded-up percentage with a minimum |
-| EPGP | Highest effort divided by gear points. Add the configured gear cost |
+| Fixed, percentage, attendance | Officers use the external standings to choose a claimant. Fixed and attendance record the minimum. For percentage, enter the externally calculated final price |
+| EPGP | Highest effort divided by gear points. Record the gear cost without changing the ratio |
 | Priority list, Suicide Kings | Lowest positive list position wins. Remove the winner or move them to the bottom |
 | Council, hard reserve | Choose among the claims or require a named recipient |
 | Open roll, weighted roll | Highest verified roll, with an optional registered bonus for weighted rolls |
@@ -81,16 +91,16 @@ Claims use the same bid message with a positive placeholder amount. The method d
 
 - **Channels** supports tell, raid, guild, group, say, auction and mapped chat channels. Each source can override the opening floor, fixed or percentage increase, tier threshold, multiples, matching, and location. Zone and distance checks require a present raid member as seen by the receiving officer. Put both officers together for a distance rule.
 - **Eligibility** includes main-first or concurrent tiers, attendance, win limits, and an alt cap, penalty, unrestricted access or disabled access. A 20% penalty ranks a 100 DKP offer as 80. Second-price scoring converts back to the smallest whole payable offer. For a required score of 70 that is 88 DKP.
-- **Passing** controls withdrawal, leader withdrawal, re-entry and a final lockout. A pass removes the active offer without spending points.
+- **Passing** controls withdrawal, leader withdrawal, re-entry and a final lockout. A pass removes the active offer for that lot.
 - **Timers** use a fixed duration when quiet time is zero. With a 60-second minimum and 15 seconds of quiet, a valid bid at 55 seconds moves closing to 70 seconds. Invalid bids and passes never extend it. Set an optional hard stop and up to 12 warning times. Extension calls, repeat warnings and final calls are configurable. The manual extension button is separate.
 
 ## Two officers
 
 1. Both officers join the same dedicated chat channel in game. Under **Officers** map its name and local number. Rell can use `/1` while Nara uses `/7`. Verify mappings after every channel change. A saved slot does not automatically follow a rejoin.
-2. Both officers configure the same lead and second names, enable dual records, select tell intake and save. Each officer needs the same account data. Roster, balances, display preferences and chat slots stay local.
+2. Both officers configure the same lead and second names, enable dual records, select tell intake and save. If using attendance, EPGP, priority or roll modifiers, check the optional character settings under Rules → Eligibility on both monitors. Display preferences, site addresses, optional character settings and chat slots stay local.
 3. The lead chooses **Propose saved rules**. The second officer reviews the changes before accepting. A changed local baseline requires a fresh proposal. Only future lots use the new settings.
-4. Open the lot and choose **Invite monitor**. The second officer checks the policy and accepts. Verify both monitors are ready before inviting bids. The clocks start locally. For a coordinated start, prepare both records with automatic chat disabled and call for bids manually. Only the lead emits automatic calls.
-5. Close both records, resolve ties identically and select **Approve and send code** on each side. Check the records and the other officer's identity privately. Confirm the peer's matching code on each side before recording the local award. Only the lead should announce it. If the first message arrived before the other officer closed, resend it.
+4. Open the lot and choose **Invite monitor**. The second officer checks the specific lot settings and accepts each invitation separately. Multiple pending invitations can coexist. Verify both monitors are ready before inviting bids. The clocks start locally. For a coordinated start, prepare both records with automatic chat disabled and call for bids manually. Only the lead emits automatic calls.
+5. Close both records, independently verify or exclude flagged declarations, resolve ties identically and select **Approve and send code** on each side. Check the records and the other officer's identity privately. Confirm the peer's matching code on each side before recording the local award. Only the lead should announce it. If the first message arrived before the other officer closed, resend it.
 6. If the records differ, review both histories and the original tells. Reopen on both sides and have the bidder confirm a valid revision or withdrawal. If reconciliation is impossible, cancel and rerun. Neither chat nor a comparison code authenticates a sender. The code is a short checksum and cannot verify authorship.
 
 The original tells remain readable by their recipients. Bidwatch hides private values and orders live private receipts alphabetically. It compares local records without sending the bid list. The in-game channel is visible to its members. English formatted chat can be delayed, dropped, locally reproduced or filtered. Check both logs before awarding.
@@ -112,6 +122,8 @@ python tools/report.py path/to/character-report.lua --post
 The first command previews the report. Copy supports Windows. Posting prompts privately for the URL unless `BIDWATCH_DISCORD_WEBHOOK` is set. Review the destination suffix, message count and text, then type `POST`. The helper disables automatic mentions and requests delivery confirmation using [Discord's webhook API](https://docs.discord.com/developers/resources/webhook#execute-webhook). Check Discord before retrying after any partial delivery.
 
 ## Recovery and testing
+
+The first 0.2.0 start keeps the 0.1.0 file untouched. New saves use a separate `*-v2.lua` file. Preferences, saved rules, old queue names and awarded items carry over. Start fresh auctions for any unsettled legacy bids. No previous account data or DKP balances are imported. Both officers need the same add-on version.
 
 Character and world settings save after changes, normally within a second. Use `/bidwatch save` before stopping the script. Restarted lots go to review and previous approvals are cleared. Check for missed messages, then reopen if needed. The chat queue is never replayed after restart. Host file limits still apply. Export and keep backups of important results.
 

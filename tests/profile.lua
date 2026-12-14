@@ -1,21 +1,22 @@
 package.path='addon/?.lua;'..package.path
 local P,E,S=require('profile'),require('engine'),require('session')
-local function imports()
-    local db=E.new()
-    assert(P.import(db,'Mira,150,Mira Kestrel Thorne,Tavi Nox,95\nLyra\t250')==2)
-    assert(E.player(db,'nox').balance==150)
-    assert(E.player(db,'lyra').balance==250)
-    local old=db.players
-    assert(not P.import(db,'Mira,99\nLyra,110,Lyra,Tavi'))
-    assert(not P.import(db,'Mira,99\nMIRA,100'))
-    assert(not P.import(db,'Mira,99\nLyra,0,,,101'))
-    assert(not P.import(db,'Mira,99\nLyra,2.5'))
-    assert(db.players==old and E.player(db,'Mira').balance==150)
-    assert(P.import(db,'Mira,199')==1 and E.player(db,'Tavi').attendance==95)
-    assert(E.open(db,'Test',0))
-    assert(E.bid(db,1,{sender='Mira',tag='MT',amount=100,channel='tell'},10))
-    assert(not P.import(db,'Lyra,1\nMira,2'))
-    assert(E.player(db,'Lyra').balance==250)
+local function upgrade()
+    local r=E.defaults()
+    r.trio,r.registered=true,true
+    local p=P.preferences()
+    p.view,p.announce='board',true
+    local old={version=1,db={rules=r,players={mira={mains={'Mira','Kestrel','Thorne'},balance=160}},
+        ledger={{id=3,item='Boots',owner='Mira',winner='Kestrel',cost=80,method='second'}},
+        nextId=6,lots={{id=5,status='live',bids={mira={hold=75}}}}},p=p,night=2,profiles={raid=r}}
+    local migrated=S.new('Rell',0,old)
+    local saved=migrated:save()
+    assert(saved.version==2 and saved.db.nextId==6 and saved.night==2)
+    assert(saved.db.ledger[1].cost==80 and not saved.db.ledger[1].owner)
+    assert(not next(saved.db.players) and not next(saved.db.lots))
+    assert(not saved.profiles.raid.trio and not saved.db.rules.registered)
+    assert(saved.p.view=='board' and not saved.p.announce)
+    assert(old.db.players.mira.balance==160 and old.db.lots[1].bids.mira.hold==75)
+    assert(not P.decode('BW1;channels=tell;warnings=30,10,5'))
 end
 
 local function policies()
@@ -68,7 +69,7 @@ local function order()
 end
 
 order()
-imports()
+upgrade()
 policies()
 announcements()
-print('profile: all 19 policy round trips, roster transactions and bidder invitations passed')
+print('profile: all 19 policy round trips, profile migration and bidder invitations passed')

@@ -18,13 +18,13 @@ end
 function P.preferences()
     return {
         view='desk', start='last', theme='Gold', density='Normal', sort='Number',
-        hideClosed=true, showOwner=false, showSource=true, showTimers=true, showCounts=true,
+        hideClosed=true, showSender=false, dkpSite="", showSource=true, showTimers=true, showCounts=true,
         compactAt=0, boardAt=0, columns=2, alert=10, focusNew=false, simple=false,
         announce=false, officerChannel='', slots={}, outChannel='tell',
         receiver='', witness='', tag='Main', quickStep=5, label='Raid night',
         format='Discord', detail=false, sessionOnly=true, autoOpen=true,
         confirmBids=false, confirmPass=true, pinnedOnly=false, showIncoming=true, quick=true,
-        lastAward=true, showRules=true, alertNew=false
+        lastAward=true, showRules=true, alertNew=false, autoCollect=true, pairOnly=false, skipDuplicates=false
     }
 end
 
@@ -50,7 +50,7 @@ P.channel = channel
 -- Send a compact delta against versioned built-in defaults. Never send characters,
 -- balances, the local chat slot, private bids, or a URL. Parsing is data-only.
 function P.encode(r)
-    local d, fields = E.defaults(), {'BW1'}
+    local d, fields = E.defaults(), {'BW2'}
     for _,k in ipairs(P.keys(d)) do
         local v = r[k]
         if k=='channels' then
@@ -84,7 +84,7 @@ local function scalar(example, s)
 end
 
 local function decode(text)
-    assert(type(text)=='string' and #text<=4096 and text:sub(1,4)=='BW1;')
+    assert(type(text)=='string' and #text<=4096 and text:sub(1,4)=='BW2;')
     local r,seen=E.defaults(),{}
     for pair in text:sub(5):gmatch('[^;]+') do
         local k,v=pair:match('^([%w_.%-]+)=(.*)$')
@@ -147,19 +147,19 @@ end
 
 function P.report(state,p,selected,night)
     local format,items,players,total=p.format,{}, {}, {}
-    local lines={format=='CSV' and 'Night,Lot,Item,Recipient,Owner,Price,Currency,Method,Pickup'
+    local lines={format=='CSV' and 'Night,Lot,Item,Recipient,Sender,Designation,Price,Currency,Method,Pickup'
         or (format=='Discord' and '**' or '')..display(p.label,format)..(format=='Discord' and '**' or '')}
     for _,a in ipairs(state.ledger) do
         if selected and selected==a.id or not selected and (not p.sessionOnly or night==(a.night or 1)) then
             items[#items+1]=a
             local currency=a.currency or 'DKP'
-            local who=(a.owner or a.winner)..' / '..currency
+            local who=(a.sender or a.winner)..' / '..currency
             total[currency]=(total[currency] or 0)+a.cost
             players[who]=(players[who] or 0)+a.cost
             local pickup=a.picked and 'Collected' or 'Pending'
             if format=='CSV' then
                 lines[#lines+1]=table.concat({a.night or 1,a.id,cell(a.item),cell(a.winner),
-                    cell(a.owner),a.cost,cell(currency),cell(a.method),pickup},',')
+                    cell(a.sender),cell(a.tag),a.cost,cell(currency),cell(a.method),pickup},',')
             elseif format~='By player' or selected then
                 lines[#lines+1]=string.format('#%d %s -> %s | %s %s%s',a.id,display(a.item,format),
                     a.winner,a.cost,currency,p.detail and ' | '..a.method..' | '..pickup or '')
@@ -178,39 +178,35 @@ function P.report(state,p,selected,night)
     return table.concat(lines,'\n'),#items
 end
 
--- A deliberately small import format for pasting a sheet. Validate the entire
--- batch against a temporary roster before replacing any live player record.
-function P.import(db,raw)
-    local scratch={players=P.clone(db.players),lots=db.lots}
-    local seen,count={},0
-    for line in raw:gmatch('[^\r\n]+') do
-        if line:match('%S') then
-            local row={}
-            for field in (line:gsub('\t',',')..','):gmatch('(.-),') do
-                row[#row+1]=field:match('^%s*(.-)%s*$')
-            end
-            count=count+1
-            local owner=row[1]
-            if count>200 or #row<2 or #row>5 or seen[owner:lower()] or not row[2]:match('^%d+$')
-                or (row[5] and row[5]~='' and not row[5]:match('^%d+$')) then
-                return nil,'Check columns and unique owners on row '..count..' (max 200).'
-            end
-            local rec={balance=tonumber(row[2]),attendance=tonumber(row[5])}
-            for idx,k in ipairs({'mains','alts'}) do
-                local cellText=row[idx+2]
-                if cellText and cellText~='' then
-                    rec[k]={}
-                    for n in cellText:gmatch('[^ +]+') do rec[k][#rec[k]+1]=n end
-                end
-            end
-            local ok,err=E.register(scratch,owner,rec)
-            if not ok then return nil,'Row '..count..'  '..err end
-            seen[owner:lower()]=true
-        end
+-- Version one grouped characters by account. Only carry forward public
+-- award data, future settings and UI preferences. Unsettled legacy bids
+-- need to be rebid because their identity and ranking model has changed.
+function P.migrate(file)
+    local old=assert(file.db)
+    local function rules(raw)
+        local r={}
+        for k in pairs(E.defaults()) do r[k]=raw[k] end
+        return assert(E.validate(r))
     end
-    if count==0 then return nil,'Paste at least one row.' end
-    db.players=scratch.players
-    return count
+    local db=E.new()
+    db.rules=rules(old.rules)
+    db.night=file.night or 1
+    db.nextId=old.nextId or 1
+    for _,a in ipairs(old.ledger or {}) do
+        local entry={}
+        for _,k in ipairs({'id','item','winner','cost','currency','method','tag','picked','time','night','phase'}) do
+            entry[k]=a[k]
+        end
+        db.ledger[#db.ledger+1]=entry
+    end
+    local profiles={}
+    for name,r in pairs(file.profiles or {}) do profiles[name]=rules(r) end
+    local preferences=P.preferences()
+    for k,v in pairs(file.p or {}) do
+        if type(preferences[k])==type(v) then preferences[k]=P.clone(v) end
+    end
+    preferences.announce=false
+    return {version=2,db=db,night=db.night,orders=file.orders or {},profiles=profiles,p=preferences}
 end
 
 return P

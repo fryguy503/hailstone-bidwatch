@@ -60,6 +60,59 @@ assert(not C.roll(first, 14) and not C.roll(second:gsub("a 0", "a 101"), 14))
 local single = "**A Magic Die is rolled by Mira. " .. second:sub(3)
 assert(C.roll(single).amount == 0 and not C.roll("Mira says, '" .. single .. "'"))
 
+-- Synthetic host APIs use the documented mq.ExtractLinks and mq.ParseItemLink
+-- shapes. Keep the original bytes and order for multiple copies and augments.
+do
+    local marker = string.char(0x12)
+    local known = {}
+    local function item(id, width, label)
+        local body = ("%0" .. width .. "X"):format(id) .. ("0"):rep(width * 6 + 20)
+        local raw = marker .. "0" .. body .. label .. marker
+        known[raw] = {itemID = id, itemName = label}
+        return raw
+    end
+    local first = item(12, 5, "Officer's Signet")
+    local second = item(0x1abcde, 8, "Frost Mantle")
+    local fake = item(42, 5, "!bid 7 200 MT")
+    local player = marker .. "1:Mira" .. marker
+    local action = marker .. "5!pass 2" .. marker
+    local function extract(body)
+        local links = {}
+        for raw in body:gmatch("\x12[^\x12]+\x12") do
+            links[#links + 1] = {type = tonumber(raw:sub(2, 2)), link = raw,
+                text = known[raw] and known[raw].itemName or "Other"}
+        end
+        return links
+    end
+    local function parse(raw) return known[raw] end
+    local function scan(line) return C.items(line, extract, parse) end
+    local function posted(raw) return "Rell tells LootCouncil:3, '" .. raw .. "'" end
+    local line = posted("Next " .. first .. player .. " " .. second .. " and " .. first)
+    local msg = assert(scan(line))
+    assert(msg.sender == "Rell" and msg.channel == "lootcouncil" and msg.slot == 3 and not msg.own)
+    assert(#msg.items == 3 and msg.items[1].id == 12 and msg.items[1].name == "Officer's Signet")
+    assert(msg.items[2].id == 0x1abcde and msg.items[2].link == second and msg.items[3].link == first)
+    local self = assert(scan("You tell LootCouncil:10, '" .. first .. "'"))
+    assert(self.sender == "You" and self.own and self.slot == 10)
+    assert(not C.parse(line) and not C.parse(posted(fake)) and not C.command(fake))
+    assert(not scan(posted(action .. player)) and not scan(posted("plain text")))
+    assert(not scan(posted(marker .. "0abc" .. marker)) and not scan(posted(first:sub(1, -2))))
+    assert(not scan(posted(item(0, 5, "Empty"))) and not scan(posted(item(23, 5, " "))))
+    assert(not scan(posted(item(24, 5, "Bad\nline"))))
+    for _, verb in ipairs({
+        "Rell tells you", "Rell tells the raid", "Rell tells #LootCouncil",
+        "Rell tells LootCouncil:0", "Rell tells LootCouncil:11", "Rell tells Raid:2",
+        "Rell tell LootCouncil:3", "You tells LootCouncil:3", "Another.Rell tells LootCouncil:3",
+    }) do
+        assert(not scan(verb .. ", '" .. first .. "'"), verb)
+    end
+    local function unavailable() error("unsupported") end
+    assert(not C.items(line) and not C.items(line, extract))
+    assert(not C.items(line, unavailable, parse) and not C.items(line, extract, unavailable))
+    assert(not C.items(line, function() return {{type = 0, link = fake}} end, parse))
+    assert(#scan(posted(first:rep(12))).items == 11)
+end
+
 assert(C.digest("hello") == "4f9f2cab")
 local bytes = {}
 for i = 0, 255 do bytes[#bytes + 1] = string.char(i) end
@@ -96,4 +149,4 @@ for i = 1, 16 do
 end
 local _, limit = C.receive(cache, "Nara", C.encode("lot", 17, all:sub(1,129))[1], 93)
 assert(limit and limit:find("pending"))
-print("chat: channels, bids, passes, rolls, message framing and corruption checks passed")
+print("chat: channels, bids, passes, rolls, item suggestions, framing and corruption checks passed")

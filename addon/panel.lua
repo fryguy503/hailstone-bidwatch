@@ -15,10 +15,10 @@ local hints={
     second='Pay the runner-up score plus the step, up to your bid. A sole eligible bidder pays the floor.',
     first='Highest valid offer pays the full bid.', open='Public raises compete against the leading score.',
     proxy='Submit a private maximum. Pay the next qualifying price above the runner-up.',
-    fixed='Highest available balance wins and pays the minimum.',
-    percent='Highest available balance wins. Charge a percentage, rounded up, with the minimum as a floor.',
-    attendance='Rank by available DKP multiplied by attendance. Charge the minimum.',
-    epgp='Highest effort / gear ratio wins. Add the minimum to gear points.',
+    fixed='Officers choose a claimant using the external standings. The minimum is the fixed price.',
+    percent='Choose a claimant and enter the final price from your guild DKP site.',
+    attendance='Review external attendance and DKP, then choose a claimant. The minimum is the price.',
+    epgp='Highest effort / gear ratio wins. The result records the gear cost.',
     platinum='Public raises in platinum. No currency is transferred by Bidwatch.',
     priority='Lowest positive position wins. The winner leaves the list.',
     suicide='Lowest positive position wins and moves to the bottom.',
@@ -35,7 +35,7 @@ local accents={Gold={1,.79,.36},Ice={.47,.83,1},Mint={.5,.94,.69},Rose={1,.59,.6
 local tags={'Main','MT','Alt'}
 local views={'desk','board','mini'}
 local common={'tell','raid','group','guild','say','auction'}
-local pages={'Live','New lot','Bid','Intake','Rules','Roster','Officers','Ledger','My view'}
+local pages={'Live','Unrolled','New lot','Bid','Intake','Review','Rules','Officers','Ledger','My view'}
 local height={Compact=21,Normal=27,Large=35}
 local function text(t) I.TextWrapped('%s',tostring(t)) end
 local function note(t) I.TextDisabled('%s',tostring(t)) end
@@ -94,7 +94,8 @@ end
 function UI.new(s,host)
     return setmetatable({s=s,host=host,item='',lotId=0,number=1,amount=20,char='',sender='',
         area='Bidding',route='tell',channel='tell',slot=1,room='',officer=true,search='',label='',
-        roster={owner='',mains='',alts='',balance=0,ep=0,gp=1,attendance=100,bonus=0,priority=0,reserve=false},
+        stats={name='',ep=0,gp=1,attendance=100,bonus=0,priority=0,reserve=false},
+        inboxFilter='unrolled',sourceFilter='All',manual={},site=s.p.dkpSite,
         extension=15,warnings=table.concat(s.draft.warnings,','),tag='Main',history=1,need=false,
         limit=20,filter='',tab='Standings'},UI)
 end
@@ -126,11 +127,13 @@ function UI:officers()
         I.SameLine()
         if btn('Forget##'..name) then
             p.slots[name]=nil
-            if p.officerChannel==name then p.officerChannel='';s.parts={};s.proposal=nil end
+            if p.officerChannel==name then p.officerChannel='';s.parts={};s.proposal=nil;s.invites={} end
             s.queue={};s.dirty=true
         end
     end
     I.Separator()
+    if check(p,'autoCollect','Collect item links in Unrolled') then s.dirty=true end
+    if check(p,'pairOnly','Only collect links from the named officers') then s.dirty=true end
     self:heading('Officer pair')
     if check(r,'dual','Require two independent tell records and approvals') and r.dual then r.channels={tell=true} end
     field(r,'lead','Lead')
@@ -146,11 +149,14 @@ function UI:officers()
         if btn('Apply to future lots') and s:accept('rules') then self.warnings=table.concat(s.draft.warnings,',') end
         if btn('Decline',true) then s.proposal=nil end
     end
-    if s.invite then
-        local v=s.invite
+    for _,id in ipairs(P.keys(s.invites)) do
+        local v=s.invites[id]
+        I.PushID(id)
         text(v.from..' wants a second monitor for #'..v.id..' '..v.item)
-        if btn('Start independent record') then s:accept('lot') end
-        if btn('Dismiss',true) then s.invite=nil end
+        for _,change in ipairs(P.diff(s.db.rules,v.rules)) do text('Lot only   '..change) end
+        if btn('Start independent record') then s:accept('lot',id) end
+        if btn('Dismiss',true) then s.invites[id]=nil end
+        I.PopID()
     end
     if s.sharedReport then
         self:heading('Public report from '..s.sharedReport.from)
@@ -215,6 +221,15 @@ function UI:personal()
     local s,p=self.s,self.s.p
     self:heading('Personal settings   /   '..s.name)
     text('These preferences stay on this character. Manual layout selection turns off automatic switching.')
+    field(self,'site','Guild DKP site (optional)')
+    if btn('Save site address') then
+        if self.site=='' or (#self.site<=200 and self.site:match('^https://[%w%.%-]+[/%.%w_%-]*$')
+            and not self.site:lower():find('/api/webhooks/',1,true)) then
+            p.dkpSite=self.site
+            s.dirty=true
+            s.message='Local reference saved. No data is fetched.'
+        else s.message='Use a public HTTPS address without query parameters.' end
+    end
     local changed=false
     local function edit(fn,...) if fn(p,...) then changed=true end end
     edit(choose,'start','At login',{'last','desk','board','mini'},
@@ -234,8 +249,8 @@ function UI:personal()
     edit(check,'showIncoming','List announced items in Bid')
     edit(check,'alertNew','Notify me about incoming items')
     edit(check,'lastAward','Show last award in Auction desk')
-    edit(check,'showRules','Show Main Trio and Alt rules')
-    edit(check,'showOwner','Show account owners')
+    edit(check,'showRules','Show declaration rules')
+    edit(check,'showSender','Show senders for other recipients')
     edit(check,'showSource','Show bid channels')
     edit(check,'showTimers','Show countdowns')
     edit(check,'showCounts','Display bid counts')
@@ -244,7 +259,7 @@ function UI:personal()
     edit(check,'autoOpen','Show window on launch')
     edit(check,'simple','Use compact navigation in all views')
     if btn('Lead preset') then
-        p.view,p.start,p.simple,p.compactAt,p.boardAt,p.showOwner='desk','desk',false,0,3,true
+        p.view,p.start,p.simple,p.compactAt,p.boardAt,p.showSender='desk','desk',false,0,3,true
         changed=true
     end
     if btn('Monitor preset',true) then
@@ -258,7 +273,7 @@ function UI:personal()
     if changed then s:refresh() end
     if self:confirm('display','Restore display defaults') then
         local defaults=P.preferences()
-        for _,k in ipairs({'view','start','theme','density','sort','hideClosed','showOwner','showSource',
+        for _,k in ipairs({'view','start','theme','density','sort','hideClosed','showSender','showSource',
             'showTimers','showCounts','compactAt','boardAt','columns','alert','focusNew','simple','quickStep','autoOpen',
             'confirmBids','confirmPass','pinnedOnly','quick','showIncoming','alertNew','lastAward','showRules'}) do
             p[k]=defaults[k]
@@ -267,36 +282,105 @@ function UI:personal()
     end
 end
 
+local function sources(r)
+    local list={}
+    for _,key in ipairs(P.keys(r.channels)) do if r.channels[key] then list[#list+1]=key end end
+    return table.concat(list,', ')
+end
+
+function UI:prepare(item,dropKey)
+    self.item,self.dropKey,self.lotId=item or '',dropKey,0
+    self.plan=P.clone(self.s.db.rules)
+    self.sourceFilter='All'
+    self.s.page='New lot'
+end
+
+function UI:unrolled()
+    local s,p=self.s,self.s.p
+    self:heading('Unrolled   /   '..(p.officerChannel~='' and p.officerChannel or 'Choose a channel in Officers'))
+    if check(p,'autoCollect','Collect officer item links') then s.dirty=true end
+    if check(p,'skipDuplicates','Skip duplicate unrolled item IDs') then s.dirty=true end
+    if btn('Channel settings') then s.page='Officers' end
+    I.SameLine()
+    choose(self,'inboxFilter','##drops',{'unrolled','queued','auction','awarded','released','all'},nil,123)
+    local count=0
+    for _,d in ipairs(s.inbox) do
+        if self.inboxFilter=='all' or self.inboxFilter==d.status then
+            count=count+1
+            I.PushID(d.key)
+            I.Separator()
+            self:heading(d.item)
+            text(('#%d   /   %s in %s   /   %s'):format(d.itemId,d.sender,d.channel,d.status))
+            if d.status=='unrolled' then
+                if btn('Bid setup') then self:prepare(d.item,d.key) end
+                if btn('Queue',true) then s:enqueue(d.item,nil,d.key) end
+                if btn('Release',true) then s:release(d.key,false) end
+            elseif d.status=='released' then
+                if btn('Restore') then s:release(d.key,true) end
+            elseif d.status=='queued' then
+                if btn('Open queue') then self:prepare('') end
+            elseif d.lot and btn('View lot #'..d.lot) then
+                if d.status=='awarded' then s.page='Ledger'; s.reportId=d.lot
+                else s.selected=d.lot; self.sourceFilter='All'; s:view('desk') end
+            end
+            I.PopID()
+        end
+    end
+    if count==0 then text('No items here. Each item link in your mapped officer channel creates a separate entry.') end
+    text('Release sets this copy aside locally. It never sends a pass or announces a result.')
+end
+
 function UI:openLot()
     local s=self.s
-    field(self,'item','Item name',255)
+    if not self.plan then self:prepare(self.item) end
+    local r=self.plan
+    if self.dropKey then
+        text(self.item)
+        if btn('Back to Unrolled') then s.page='Unrolled'; self.dropKey=nil; self.plan=nil; self.item=''; return end
+    else field(self,'item','Item name',255) end
     num(self,'lotId','Lot number (0 = next)')
-    local r=s.db.rules
-    text(methods[r.method]..'   /   minimum '..r.min..'   /   '..r.duration..'s')
-    text(r.quiet==0 and 'Fixed deadline' or ('Allow '..r.quiet..'s after the last valid bid'))
-    if r.dual then text('Private tells to '..r.lead..' and '..r.second) end
+    if choose(r,'method','Lot method',E.methods,methods,200) then
+        if E.kind(r.method)=='private' then r.channels={tell=true}
+        elseif E.kind(r.method)=='public' then r.channels={raid=true}; r.dual=false end
+    end
+    if E.kind(r.method)~='public' then
+        if check(r,'dual','Two-officer review') and r.dual then r.channels={tell=true} end
+    end
+    local restricted=E.kind(r.method)=='private' or r.dual
+    if restricted then
+        text(r.dual and ('Tells to '..r.lead..' and '..r.second) or 'Private tells')
+    else
+        self:heading('Accept bids from')
+        for _,name in ipairs(channels(s.p)) do check(r.channels,name,name) end
+    end
+    choose(r,'output','Announce in',channels(s.p,true))
+    num(r,'min','Minimum / cost')
+    num(r,'duration','Opening time (s)')
+    num(r,'quiet','Quiet period (0 = fixed)')
+    if r.method=='hardreserve' then field(r,'recipient','Reserved character') end
+    if E.kind(r.method)=='roll' or r.method=='dkproll' then num(r,'rollMax','Roll ceiling') end
+    text('Bids in '..sources(r)..'   /   Calls in '..r.output..(s.p.announce and '' or ' (sending off)'))
+    note('Channel overrides still apply. Settings here affect this lot only.')
+    local started
     if btn('Open bidding') then
-        if s:open(self.host.plain(self.item),self.lotId~=0 and self.lotId or nil) then self.item=''; self.lotId=0 end
+        started=s:open(self.host.plain(self.item),self.lotId~=0 and self.lotId or nil,r,self.dropKey)
     end
-    if btn('Queue',true) then
-        if self.item:match('%S') and #s.orders<50 then
-            s.orders[#s.orders+1]=self.host.plain(self.item)
-            self.item=''; s.dirty=true
-        else s.message='Enter an item. Queue limit is 50.' end
-    end
-    if btn('Edit defaults',true) then s.page='Rules' end
+    if btn('Queue',true) then started=s:enqueue(self.host.plain(self.item),r,self.dropKey) end
+    if started then self.item=''; self.lotId=0; self.plan=nil; self.dropKey=nil; self.sourceFilter='All' end
+    if btn('Use defaults',true) then self.plan=P.clone(s.db.rules) end
     I.Separator()
-    self:heading('Up next   /   '..#s.orders)
-    text('Queued items use the defaults in effect when you open them.')
-    for i,item in ipairs(s.orders) do
+    self:heading('Queue   /   '..#s.orders)
+    for i,q in ipairs(s.orders) do
         I.PushID(i)
-        local remove=false
-        if btn('Start') then remove=s:open(item)~=nil end
-        if btn('Remove',true) then remove=true end
-        if i>1 and btn('Up',true) then s.orders[i-1],s.orders[i]=item,s.orders[i-1]; s.dirty=true end
-        I.SameLine(); text(item)
+        local item,rule
+        if type(q)=='string' then item,rule=q,s.db.rules else item,rule=q.item,q.rules end
+        text(item..'   /   '..sources(rule)..'   /   '..rule.output..' calls')
+        local done=false
+        if btn('Start') then done=s:dequeue(i,true); self.sourceFilter='All' end
+        if btn('Remove',true) then done=s:dequeue(i,false) end
+        if i>1 and btn('Up',true) then s.orders[i-1],s.orders[i]=q,s.orders[i-1]; s.dirty=true end
         I.PopID()
-        if remove then table.remove(s.orders,i); s.dirty=true; break end
+        if done then break end
     end
 end
 
@@ -339,7 +423,7 @@ function UI:standings(l,compact)
     for i=1,math.min(n,compact and 2 or self.limit) do
         local b=rows[i]
         local more=s.p.showSource and '  /  '..b.channel or ''
-        if s.p.showOwner and b.owner~=b.char then more=more..'  /  '..b.owner end
+        if s.p.showSender and b.sender~=b.char then more=more..'  /  '..b.sender end
         local score=b.score~=b.amount and ('  score %.2f'):format(b.score) or ''
         text(b.char..'  '..b.tag..'  '..(private and 'received' or tostring(b.amount)..score)..more)
     end
@@ -348,7 +432,8 @@ end
 
 function UI:compare(l)
     local s,id=self.s,l.id
-    if self.reviewLot~=l or self.reviewRound~=l.round or self.choice~=l.resolved then
+    if self.reviewLot~=l or self.reviewRound~=l.round or self.choice~=l.resolved or self.revision~=l.revision then
+        self.revision=l.revision
         self.reviewLot,self.reviewRound,self.choice=l,l.round,l.resolved
         self.code=C.digest(E.record(s.db,id))
     end
@@ -368,10 +453,11 @@ end
 function UI:detail(l,compact)
     local s,r,id=self.s,l.rules,l.id
     self:heading('#'..id..'   '..remaining(l,s))
+    text('Bids   '..sources(r)..'   /   Calls   '..r.output)
     text(l.item)
     if not compact then
         text(methods[r.method]..'   /   minimum '..r.min..'   /   '..(r.quiet==0 and 'Fixed' or 'Rolling'))
-        if s.p.showRules then note((r.trio and 'Main Trio' or 'Main')..'   /   Alt '..r.alt) end
+        if s.p.showRules then note('MT and Alt require review   /   Alt policy   '..r.alt) end
         if btn(s.favorites[id] and 'Unpin' or 'Pin') then s.favorites[id]=not s.favorites[id] or nil; s:refresh() end
         if btn('Intake',true) then s.page='Intake' end
         if r.dual and l.status=='live' and btn('Invite monitor',true) then s:sync('lot',id) end
@@ -381,16 +467,43 @@ function UI:detail(l,compact)
     if l.status=='live' then
         if btn('+'..self.extension..'s') then s:act('extend',id,self.extension) end
         if btn('Close & review',true) then s:act('close',id) end
-        if btn('Bid',true) then self.number=id; s.page='Bid' end
-    elseif l.status=='review' then
-        for _,b in ipairs(E.ties(s.db,id)) do
-            if btn('Choose '..b.char) then s:act('resolve',id,b.char) end
+        if btn('Bid',true) then
+            self.number=id
+            s.p.outChannel=P.keys(r.channels)[1]
+            if s.p.outChannel=='tell' then
+                s.p.receiver=r.dual and r.lead or s.name
+                s.p.witness=r.dual and r.second or ''
+            end
+            s.page='Bid'
         end
-        local winner=E.winner(s.db,id)
-        if winner then
-            self:heading(('Award   %s   /   %d %s'):format(winner.char,E.price(s.db,id),winner.currency))
-            if r.dual then self:compare(l) end
-            if self:confirm('award'..id,'Award') then s:act('award',id) end
+    elseif l.status=='review' then
+        if I.CollapsingHeader('Exclude an ineligible bid') then
+            for _,b in ipairs(s.ranked[id]) do
+                if b.verified and self:confirm('disallow'..id..b.sender,'Exclude verified '..b.sender) then
+                    s:verify(id,b.sender,false)
+                    return
+                end
+            end
+        end
+        local winner
+        if E.pending(s.db,id)>0 then
+            self:decisions(l)
+        else
+            for _,b in ipairs(E.ties(s.db,id)) do
+                if btn('Choose '..b.char..' from '..b.sender) then s:act('resolve',id,b.sender) end
+            end
+            winner=E.winner(s.db,id)
+            if winner and r.method=='percent' then
+                text('Confirm '..r.percent..'% cost on your guild DKP site.')
+                num(self.manual,id,'Final DKP price')
+                if btn('Record price') then s:act('cost',id,self.manual[id]) end
+                if not l.manualCost then winner=nil end
+            end
+            if winner then
+                self:heading(('Award   %s   /   %d %s'):format(winner.char,E.price(s.db,id),winner.currency))
+                if r.dual then self:compare(l) end
+                if self:confirm('award'..id..'/'..tostring(l.revision),'Award') then s:act('award',id) end
+            end
         end
         if r.method=='dkproll' and not next(l.bids) and btn('Start free roll') then s:act('rolloff',id) end
         if btn('Reopen',winner~=nil) then s:act('reopen',id) end
@@ -408,18 +521,33 @@ function UI:live(view,width)
         if #s.orders>0 then note(#s.orders..' queued') end
         return
     end
+    local ids=s.ids
+    local routes={All=true}
+    for _,id in ipairs(ids) do
+        for name in pairs(s.db.lots[id].rules.channels) do routes[name]=true end
+    end
+    if not routes[self.sourceFilter] then self.sourceFilter='All' end
+    if #ids>1 then choose(self,'sourceFilter','Filter by channel',P.keys(routes),nil,140) end
+    if self.sourceFilter~='All' then
+        ids={}
+        for _,id in ipairs(s.ids) do
+            if s.db.lots[id].rules.channels[self.sourceFilter] then ids[#ids+1]=id end
+        end
+        if not s.db.lots[s.selected].rules.channels[self.sourceFilter] then s.selected=ids[1] end
+    end
     local l=s.db.lots[s.selected]
     if view=='board' then
         local cols=math.min(s.p.columns,math.max(1,math.floor(width/260)))
         local w=math.floor((width-24)/cols)-9
         local pos=0
-        for _,id in ipairs(s.ids) do
+        for _,id in ipairs(ids) do
             local a=s.db.lots[id]
             if pos%cols~=0 then I.SameLine() end
             I.PushID(id)
-            if I.BeginChild('card',w,196,true) then
+            if I.BeginChild('card',w,222,true) then
                 self:heading('#'..id..'   '..remaining(a,s))
                 text(short(a.item,28))
+                text('Bids   '..sources(a.rules))
                 self:standings(a,true)
                 if btn('Inspect') then s.selected=id; s:view('desk') end
                 if a.status=='live' and btn('Close',true) then s.selected=id; s:act('close',id) end
@@ -433,9 +561,9 @@ function UI:live(view,width)
     local split=view=='desk' and width>665
     if split then I.BeginChild('queue',230,0,true) end
     if split or view=='desk' then
-        for _,id in ipairs(s.ids) do
+        for _,id in ipairs(ids) do
             local a=s.db.lots[id]
-            local label=(s.favorites[id] and '* ' or '')..'#'..id..'  '..short(a.item,18)..'  '..remaining(a,s)
+            local label=(s.favorites[id] and '* ' or '')..'#'..id..' '..short(sources(a.rules),10)..' '..remaining(a,s)..' '..short(a.item,11)
             local _,picked=I.Selectable(label..'###pick'..id,s.selected==id,0,0,height[s.p.density])
             if picked then s.selected=id; l=a; self.limit=20; self.tab='Standings'; s.dirty=true end
         end
@@ -443,7 +571,7 @@ function UI:live(view,width)
         if split and s.p.lastAward and last then I.Separator(); note('Last award'); text(last.item..' / '..last.winner) end
         if split then I.EndChild(); I.SameLine(); I.BeginChild('detail',0,0,false) end
     else
-        if choose(s,'selected','Lot',s.ids,nil,122) then l=s.db.lots[s.selected]; s.dirty=true end
+        if choose(s,'selected','Lot',ids,nil,122) then l=s.db.lots[s.selected]; s.dirty=true end
     end
     I.PushID(l.id)
     self:detail(l,view=='mini')
@@ -462,7 +590,7 @@ function UI:bid()
                 p.outChannel,p.receiver,p.witness=v.channel,v.first,v.second
                 s.dirty=true
             end
-            I.SameLine(); text('#'..v.id..' '..v.item..'   /   '..v.name)
+            I.SameLine(); text('#'..v.id..' '..v.item..'   /   '..v.name..'   /   '..v.channel)
         end
     end
     num(self,'number','Announced lot number')
@@ -479,11 +607,8 @@ function UI:bid()
             if btn(('%+d'):format(step),i>1) then self.amount=math.max(1,self.amount+step) end
         end
     end
-    local balance=E.available(s.db,s.name,self.number)
-    if balance then
-        if btn('Max '..balance,p.quick) then self.amount=balance end
-        note('Local balance estimate. Officers verify the final amount.')
-    end
+    text('Check your DKP on the guild site. Officers verify MT and Alt declarations.')
+    if p.dkpSite~='' then I.InputText('##site',p.dkpSite,ImGuiInputTextFlags.ReadOnly) end
     local command,err=C.compose(self.number,self.amount,p.tag,self.char)
     local dest=p.outChannel=='tell' and p.witness~='' and {p.receiver,p.witness} or {p.receiver}
     I.Separator()
@@ -503,12 +628,14 @@ function UI:bid()
         (not p.confirmPass and btn('Pass',true)) then
         s:submit(self.number,nil,nil,nil,p.outChannel,p.receiver,p.witness)
     end
-    if s.lastBid then
-        text('Last queued   '..s.lastBid.text)
-        if s.lastBid.text:match('^!bid') and self:confirm('lastpass','Withdraw last bid') then
-            local b=s.lastBid
-            s:submit(b.id,nil,nil,nil,b.channel,b.first,b.second)
-        end
+    if next(s.outgoing) then self:heading('Sent this session   /   Check receipts in chat') end
+    for _,id in ipairs(P.keys(s.outgoing)) do
+        local b=s.outgoing[id]
+        local destLabel=b.channel=='tell' and (b.first..(b.second~='' and ' + '..b.second or '')) or b.channel
+        text(b.text..'   /   '..destLabel)
+        I.PushID(id)
+        if self:confirm('sent'..id..b.text,'Withdraw #'..id) then s:withdraw(id) end
+        I.PopID()
     end
     text('Pass withdraws the current offer, subject to the lot rules. Verify both tells in chat.')
 end
@@ -617,21 +744,37 @@ function UI:rules()
         if check(s.p,'announce','Send opening, timer and award messages to chat on this character') then s.dirty=true end
         num(self,'extension','Manual extension button (seconds)')
     elseif self.area=='Eligibility' then
-        check(r,'registered','Require a registered account')
-        check(r,'trio','Main Trio shares priority and balance')
+        text('Bidders declare Main, MT or Alt on each offer. Officers verify MT, Alt and on-behalf bids at close.')
         choose(r,'alt','Alt bidding',{'cap','penalty','free','disabled'})
         if r.alt=='cap' then num(r,'cap','Maximum alt offer') end
         if r.alt=='penalty' then num(r,'penalty','Alt ranking penalty (%)') end
         check(r,'mainFirst','Rank mains ahead of alts')
         num(r,'attendance','Minimum attendance (%)')
         num(r,'winLimit','Wins per night (0 = unlimited)')
-        text('Players mark their own bids Main, MT or Alt. Link the characters in Roster.')
+        if I.CollapsingHeader('Optional attendance, EPGP and roll settings') then
+            local t=self.stats
+            field(t,'name','Character')
+            num(t,'attendance','Attendance (%)')
+            num(t,'ep','Effort points')
+            num(t,'gp','Gear points')
+            num(t,'priority','Priority (1 = first)')
+            num(t,'bonus','Roll bonus')
+            check(t,'reserve','Soft reserve')
+            if btn('Save character settings') then
+                local ok,why=E.metadata(s.db,t.name,t)
+                s:result(ok,why,'Updated character settings.')
+            end
+            for _,k in ipairs(P.keys(s.db.players)) do
+                local v=s.db.players[k]
+                if btn('Edit '..v.name) then self.stats=P.clone(v) end
+            end
+        end
     elseif self.area=='Passing' then
         check(r,'canPass','Allow a pass after bidding')
         check(r,'leaderPass','Allow the public leader to withdraw')
         check(r,'rejoin','Allow another bid after passing')
         num(r,'cutoff','Lock withdrawals in final seconds (0 = off)')
-        text('Withdrawing releases held DKP and removes the offer from standings.')
+        text('A pass removes the active offer on this lot only.')
     else
         field(self,'label','Profile name')
         if btn('Store saved rules') then
@@ -651,58 +794,43 @@ function UI:rules()
     end
 end
 
-function UI:roster()
-    local s,t=self.s,self.roster
-    self:heading('Player accounts   /   '..#P.keys(s.db.players))
-    field(t,'owner','Owner')
-    field(t,'mains','One main or three names')
-    field(t,'alts','Alts (comma separated)')
-    num(t,'balance','Shared DKP')
-    num(t,'attendance','Attendance (%)')
-    if I.CollapsingHeader('Other loot systems') then
-        num(t,'ep','Effort points')
-        num(t,'gp','Gear points')
-        num(t,'priority','Priority (1 = first)')
-        num(t,'bonus','Roll bonus')
-        check(t,'reserve','Soft reserve')
-    end
-    if btn('Save account') then
-        local edit=P.clone(t)
-        edit.mains,edit.alts=names(t.mains),names(t.alts)
-        local ok,err=E.register(s.db,t.owner,edit)
-        s:result(ok,err,'Updated '..t.owner)
-    end
-    if btn('Clear form',true) then
-        self.roster={owner='',mains='',alts='',balance=0,attendance=100,ep=0,gp=1,priority=0,bonus=0,reserve=false}
-    end
-    I.Separator()
-    if I.CollapsingHeader('Paste roster or balances') then
-        text('One player per line, no header. Commas or tabs separate owner, DKP, mains, alts and attendance. Blank optional fields keep prior values.')
-        note('Mira,160,Mira Kestrel Thorne,Tavi Nox,95')
-        self.sheet=I.InputTextMultiline('##roster',self.sheet or '',32768,-1,120)
-        if self:confirm('import'..C.digest(self.sheet),'Import balances') then
-            local n,err=P.import(s.db,self.sheet)
-            if n then self.sheet=''; s:log('Imported '..n..' accounts') end
-            s:result(n,err,'Updated '..(n or 0)..' accounts.')
-        end
-    end
-    field(self,'search','Find character')
-    for _,name in ipairs(P.keys(s.db.players)) do
-        local p=s.db.players[name]
-        local mains,alts=table.concat(p.mains,', '),table.concat(p.alts,', ')
-        if (name..' '..mains..' '..alts):lower():find(self.search:lower(),1,true) then
-            if btn('Edit##'..name) then
-                self.roster=P.clone(p);self.roster.mains=mains;self.roster.alts=alts
-            end
-            I.SameLine()
-            text(('%s  /  %d of %d available   /   %s   %s'):format(p.owner,
-                E.available(s.db,name),p.balance,mains,alts~='' and '(Alt '..alts..')' or ''))
+function UI:decisions(l)
+    local s=self.s
+    self:heading('Officer checks   /   '..E.pending(s.db,l.id)..' pending')
+    text('Check the sender, declared tag and recipient with your guild. Excluding a bid recalculates the result.')
+    if s.p.dkpSite~='' then I.InputText('##site',s.p.dkpSite,ImGuiInputTextFlags.ReadOnly) end
+    for _,b in ipairs(s.ranked[l.id]) do
+        if not b.verified then
+            I.PushID(b.sender)
+            text(b.sender..'   /   '..b.tag..' for '..b.char..'   /   '..b.amount..'   /   '..b.channel)
+            if btn('Verify '..b.sender) then s:verify(l.id,b.sender,true) end
+            if self:confirm('exclude'..l.id..b.sender,'Exclude '..b.sender,true) then s:verify(l.id,b.sender,false) end
+            I.PopID()
         end
     end
 end
 
+function UI:review()
+    local s,found=self.s,false
+    self:heading('Officer review')
+    for _,id in ipairs(s.ids) do
+        local l=s.db.lots[id]
+        if l.status=='review' then
+            found=true
+            I.PushID(id); I.Separator()
+            text('#'..id..'   '..l.item..'   /   '..sources(l.rules))
+            if E.pending(s.db,id)>0 then self:decisions(l) else note('Ready for final review') end
+            if btn('Review lot #'..id) then
+                self.sourceFilter='All';s.selected=id; s:view('desk')
+            end
+            I.PopID()
+        end
+    end
+    if not found then text('Closing a lot puts it here for review. No lots are waiting.') end
+end
+
 local draw={Live=UI.live,['New lot']=UI.openLot,Bid=UI.bid,Intake=UI.intake,Rules=UI.rules,
-    Roster=UI.roster,Officers=UI.officers,Ledger=UI.ledger,['My view']=UI.personal}
+    Review=UI.review,Unrolled=UI.unrolled,Officers=UI.officers,Ledger=UI.ledger,['My view']=UI.personal}
 local sizes={mini={420,390},desk={844,565},board={904,625}}
 function UI:render()
     local s=self.s
@@ -718,16 +846,20 @@ function UI:render()
         self.layout=view
         if choose(self,'layout','##layout',views,P.views,154) then s:view(self.layout) end
         I.SameLine()
-        if width<740 or s.p.simple then
+        local n=0
+        for _,d in ipairs(s.inbox) do if d.status=='unrolled' then n=n+1 end end
+        if width<800 or s.p.simple then
             choose(s,'page','##page',pages,nil,126)
         else
-            self:heading(s.live..' live   /   '..s.name..'   /   Night '..s.night)
+            self:heading(s.live..' live   /   '..n..' unrolled   /   '..s.name..'   /   Night '..s.night)
             for i,page in ipairs(pages) do
                 if btn(page,i>1) then s.page=page end
             end
         end
         I.Separator()
         if s.message~='' then text(s.message) end
+        if n>0 and s.page=='Live' and btn('Unrolled ('..n..')') then s.page='Unrolled' end
+        if s.page~='New lot' then self.plan=nil; self.dropKey=nil; self.item='' end
         I.PushID(s.page)
         draw[s.page](self,view,width)
         I.PopID()

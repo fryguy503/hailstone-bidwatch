@@ -46,6 +46,40 @@ function C.parse(line)
     return {sender = who, channel = channel, slot = slot, text = body}
 end
 
+-- keepLinks preserves 0x12-delimited tags. Only look for item suggestions
+-- in joined channels (6722 self echo or 6723 incoming). C.parse intentionally
+-- rejects these lines, including any apparent command in an item label.
+-- Let Hailstone's parsers handle RoF2 and wide bodies, sockets and labels.
+function C.items(line, extractLinks, parseItemLink)
+    if type(line) ~= "string" or #line > 2047 or not line:find("\x120", 1, true)
+        or line:find("[\x00-\x11\x13-\x1f\x7f]") or type(extractLinks) ~= "function"
+        or type(parseItemLink) ~= "function" then return end
+    local who, verb, room, n, body = line:match(
+        "^([A-Za-z]+) (tells?) ([A-Za-z][A-Za-z0-9_%-]*):([1-9]%d?), '(.+)'$")
+    if not room or tonumber(n) > 10 or not named(room:lower()) then return end
+    local own = who == "You" and verb == "tell"
+    if not own and (not name(who) or verb ~= "tells") then return end
+
+    local ok, links = pcall(extractLinks, body)
+    if not ok or type(links) ~= "table" then return end
+    local items = {}
+    for i = 1, math.min(#links, 11) do
+        local entry = links[i]
+        local raw = type(entry) == "table" and entry.type == 0 and entry.link
+        if type(raw) == "string" and raw:match("^\x120[^\x12]+\x12$") and body:find(raw, 1, true) then
+            local valid, item = pcall(parseItemLink, raw)
+            if valid and type(item) == "table" and type(item.itemID) == "number"
+                and integer(item.itemID, 1, 0xffffffff) and plain(item.itemName, 512)
+                and item.itemName:find("%S") then
+                items[#items + 1] = {id = item.itemID, name = item.itemName, link = raw}
+            end
+        end
+    end
+    if #items > 0 then
+        return {sender = who, own = own, channel = room:lower(), slot = tonumber(n), items = items}
+    end
+end
+
 -- Use a freshly resolved slot for a joined channel. Never fall back to
 -- the selected chat window or interpolate user text into a command name.
 function C.send(channel, text, target, slot)

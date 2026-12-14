@@ -1,7 +1,7 @@
 package.path = "addon/?.lua;" .. package.path
 local S, E, P = require("session"), require("engine"), require("profile")
 
--- Use separate state, clocks, rosters and local channel slots. The transport
+-- Use separate state, clocks and local channel slots. The transport
 -- below only turns outgoing slash commands into the other client's chat.
 local lead, witness = S.new("Rell", 100), S.new("Nara", 250)
 local officers = {lead, witness}
@@ -12,10 +12,7 @@ local function configure(s, slot)
     local rules = E.defaults()
     rules.lead, rules.second, rules.dual = "Rell", "Nara", true
     assert(s:rules(rules))
-    assert(E.register(s.db, "Mira", {
-        mains = {"Mira", "Kestrel", "Thorne"}, alts = {"Tavi"}, balance = 160,
-    }))
-    assert(E.register(s.db, "Lyra", {balance = 200}))
+    assert(next(s.db.players) == nil)
 end
 configure(lead, 1)
 configure(witness, 7)
@@ -40,7 +37,8 @@ end
 -- explicit proposals and can only be applied against the expected base.
 assert(lead:view("board") and witness:view("mini"))
 local changed = P.clone(lead.db.rules)
-changed.registered, changed.cap, changed.duration, changed.quiet = true, 70, 90, 12
+local original = P.encode(witness.db.rules)
+changed.alt, changed.cap, changed.duration, changed.quiet = "cap", 70, 90, 12
 changed.routes.tell = {step = 5, min = 20, multiple = 5, place = "raid", distance = 140}
 assert(lead:rules(changed))
 assert(lead:sync("rules"))
@@ -52,7 +50,7 @@ dispatch(lead, witness, nil, nil, 1)
 assert(not witness.proposal and next(witness.parts) == nil)
 assert(lead:sync("rules"))
 dispatch(lead, witness)
-assert(witness.proposal and #witness.proposal.diff > 0 and witness.db.rules.cap == 75)
+assert(witness.proposal and #witness.proposal.diff > 0 and P.encode(witness.db.rules) == original)
 local localEdit = P.clone(witness.db.rules)
 localEdit.cap = 68
 assert(witness:rules(localEdit) and not witness:accept("rules"))
@@ -69,9 +67,19 @@ assert(witness.p.slots.lootcouncil == 7 and lead.p.slots.lootcouncil == 1)
 assert(lead:open("Crown of Starlight", 6))
 assert(lead:sync("lot", 6))
 dispatch(lead, witness)
-assert(witness.invite and not witness.db.lots[6])
-assert(witness:rules(localEdit) and not witness:accept("lot"))
-assert(witness:rules(changed) and witness:accept("lot"))
+assert(witness.invites[6] and not witness.db.lots[6])
+local perLot=P.clone(lead.db.rules)
+perLot.output, perLot.duration='guild', 160
+assert(lead:open('Amulet', 8, perLot))
+assert(lead:sync('lot', 8))
+dispatch(lead, witness)
+assert(witness.invites[6] and witness.invites[8])
+assert(witness:accept('lot',8))
+assert(witness.db.lots[8].rules.output=='guild' and witness.db.lots[8].rules.duration==160)
+assert(witness.db.rules.output=='raid' and witness.invites[6] and not witness.invites[8])
+assert(lead:act('cancel',8) and witness:act('cancel',8))
+assert(witness:rules(localEdit) and not witness:accept("lot",6))
+assert(witness:rules(changed) and witness:accept("lot",6))
 assert(witness.db.lots[6].item == lead.db.lots[6].item)
 assert(not lead:nightReset())
 assert(not lead:sync("approve", 6))
@@ -80,23 +88,37 @@ local function nearby() return true, true, 32 end
 local bidder = S.new("Mira", 100)
 assert(not bidder:submit(6, 65, "Alt", "Tavi", "tell", "Rell", "rell"))
 assert(not bidder:drain())
-local function both(amount, tag, who, shouldPass)
+local function both(amount, tag, who, expected)
     assert(bidder:submit(6, amount, tag, who, "tell", "Rell", "Nara"))
     for _, officer in ipairs(officers) do
         local recipient, text = bidder:drain():match("^/tell (%a+) (.+)$")
         assert(recipient == officer.name)
         local accepted = officer:line("Mira tells you, '" .. text .. "'", nearby)
-        assert((accepted ~= nil) == shouldPass, officer.message)
+        assert((accepted ~= nil) == expected, officer.message)
     end
     assert(not bidder:drain())
 end
+-- An optional cap constrains a declared Alt offer. A later MT declaration
+-- from the same sender must go to review, even for the same character.
 both(65, "Alt", "Tavi", true)
-both(70, "MT", "Tavi", false)
-assert(E.available(lead.db, "Mira") == 95)
+both(75, "Alt", "Tavi", false)
+for _, officer in ipairs(officers) do
+    local row = officer.db.lots[6].bids.mira
+    assert(row.amount == 65 and row.tag == "Alt" and row.char == "Tavi")
+end
+both(70, "Alt", "Tavi", true)
+both(75, "MT", "Tavi", true)
+for _, officer in ipairs(officers) do
+    assert(#officer.ranked[6] == 1 and officer.ranked[6][1].tag == "MT")
+    assert(not officer:verify(6, "Mira", true))
+end
 both(nil, nil, nil, true)
-assert(E.available(lead.db, "Mira") == 160)
+for _, officer in ipairs(officers) do
+    assert(#officer.ranked[6] == 0 and E.pending(officer.db, 6) == 0)
+end
 both(125, "MT", "Kestrel", true)
 for _, officer in ipairs(officers) do
+    assert(next(officer.db.players) == nil)
     assert(officer.db.lots[6].bids.mira.char == "Kestrel")
     assert(not officer:line("Lyra tells the raid,  '!bid 6 105 Main'", nearby))
     assert(not officer:line("Lyra tells you, '!bid 6 105 Main'"))
@@ -105,7 +127,11 @@ assert(lead:line("Lyra tells you, '!bid 6 90 Main'", nearby))
 assert(witness:line("Lyra tells you, '!bid 6 100 Main'", nearby))
 for _, officer in ipairs(officers) do
     assert(officer:act("close", 6))
+    assert(E.pending(officer.db, 6) == 1)
     assert(not officer:act("award", 6))
+    assert(not officer:sync("approve", 6) and not officer:drain())
+    assert(not officer:verify(6, "Kestrel", true)) -- review by sender
+    assert(officer:verify(6, "Mira", true) and E.pending(officer.db, 6) == 0)
     assert(officer:sync("approve", 6))
     assert(not officer:act("award", 6))
 end
@@ -121,10 +147,16 @@ end
 
 -- A comparison sent before the second close has no authority. A fresh
 -- transmission of the same record after the second close should work.
-assert(lead:act("close", 6) and lead:sync("approve", 6))
+assert(lead:act("close", 6) and E.pending(lead.db, 6) == 1)
+assert(lead:verify(6, "Mira", true) and lead:sync("approve", 6))
 dispatch(lead, witness)
 assert(not witness.compare[6])
-assert(witness:act("close", 6))
+assert(witness:act("close", 6) and E.pending(witness.db, 6) == 1)
+assert(lead:sync("approve", 6))
+dispatch(lead, witness)
+assert(not witness:accept("approval") and not witness:act("award", 6))
+assert(not witness:sync("approve", 6) and not witness:drain())
+assert(witness:verify(6, "Mira", true))
 assert(lead:sync("approve", 6))
 dispatch(lead, witness)
 assert(witness.compare[6] and not witness:act("award", 6))
@@ -136,7 +168,7 @@ assert(lead:accept("approval"))
 local restored = S.new("Rell", 3, P.clone(lead:save()))
 assert(restored.p.view == "board" and not restored:act("award", 6))
 assert(lead:act("award", 6) and not lead:act("award", 6))
-assert(lead.db.players.mira.balance == 45 and lead.db.players.lyra.balance == 200)
+assert(#lead.db.ledger == 1 and lead.db.ledger[1].winner == "Kestrel")
 local text, n = P.report(lead.db, lead.p, nil, lead.night)
 assert(n == 1 and text:find("Kestrel") and text:find("115 DKP"))
 assert(not text:find("Lyra") and not text:find("125") and not text:find("!bid"))
@@ -148,8 +180,58 @@ assert(lead:sync("report"))
 dispatch(lead,witness)
 assert(witness.sharedReport.from=="Rell" and witness.sharedReport.text==text)
 assert(not witness:drain() and #witness.db.ledger==0)
-assert(lead:nightReset() and lead.db.players.mira.balance == 45)
+assert(lead:nightReset() and #lead.db.ledger == 1)
 assert(P.report(lead.db, lead.p, nil, lead.night) == "")
+
+-- An explicit decision on a losing offer matters even when it has no
+-- effect on the visible winner or second price. One monitor cannot accept
+-- the other monitor's code in place of checking the declaration.
+local left, right = S.new("Rell", 0), S.new("Nara", 10)
+configure(left, 5)
+configure(right, 3)
+for _, monitor in ipairs({left, right}) do
+    assert(monitor:open("Band", 8))
+    assert(monitor:line("Mira tells you, '!bid 8 120 Main'"))
+    assert(monitor:line("Lyra tells you, '!bid 8 90 Main'"))
+    assert(monitor:line("Torren tells you, '!bid 8 45 Alt'"))
+    assert(monitor:act("close", 8))
+    assert(E.pending(monitor.db, 8) == 1)
+    assert(not monitor:sync("approve", 8) and not monitor:drain())
+    assert(not monitor:act("award", 8))
+end
+assert(left:verify(8, "Torren", true))
+assert(right:verify(8, "Torren", false))
+assert(#left.ranked[8] == 3 and #right.ranked[8] == 2)
+for _, monitor in ipairs({left, right}) do
+    assert(E.pending(monitor.db, 8) == 0)
+    assert(E.winner(monitor.db, 8).char == "Mira" and E.price(monitor.db, 8) == 95)
+    assert(monitor:sync("approve", 8))
+end
+dispatch(left, right)
+dispatch(right, left)
+for _, monitor in ipairs({left, right}) do
+    assert(not monitor:accept("approval") and monitor.message:find("mismatch"))
+    assert(not monitor:act("award", 8))
+end
+
+-- Ordinary main bids for somebody else also require review. In a
+-- single-officer auction the review gate is independent of comparison.
+local solo = S.new("Rell", 0)
+local soloRules = E.defaults()
+soloRules.alt = "free"
+assert(solo:rules(soloRules))
+assert(solo:open("Amulet", 2))
+assert(solo:line("Mira tells you, '!bid 2 4500 Main for Kestrel'"))
+assert(solo:line("Kestrel tells you, '!bid 2 3200 Alt'"))
+assert(solo:line("Lyra tells you, '!bid 2 500 Main'"))
+assert(next(solo.db.players) == nil)
+assert(solo:act("close", 2) and E.pending(solo.db, 2) == 2)
+assert(not solo:act("award", 2))
+assert(solo:verify(2, "Mira", false) and E.pending(solo.db, 2) == 1)
+assert(not solo:act("award", 2))
+assert(solo:verify(2, "Kestrel", true) and E.pending(solo.db, 2) == 0)
+assert(solo:act("award", 2))
+assert(solo.db.ledger[1].winner == "Kestrel" and solo.db.ledger[1].cost == 505)
 
 -- Two-officer mode should never duplicate public countdown calls.
 local timer = S.new("Rell", 0)
@@ -204,6 +286,154 @@ assert(public:send("raid", "Expired", nil, public.now + 2))
 public:tick(13)
 assert(not public:drain())
 
+-- Three lots overlap. The bidder and officer use different slots for the
+-- same joined channel. Changes to future rules cannot retarget an open lot.
+do
+    local officer, sender = S.new("Rell", 100), S.new("Mira", 100)
+    assert(officer:channel("RaidBids", 3, false))
+    assert(sender:channel("RaidBids", 2, false))
+    officer.p.announce = true
+    local function openLot(id, item, channel, output, duration, quiet, warning, command)
+        local r = E.defaults()
+        r.method = channel == "tell" and "second" or "open"
+        r.channels, r.output = {[channel] = true}, output
+        r.duration, r.quiet, r.warnings = duration, quiet, {warning}
+        local l = assert(officer:open(item, id, r))
+        local call = assert(officer:drain())
+        assert(call:find(command .. " Bidwatch #" .. id, 1, true) == 1, call)
+        return l
+    end
+    local raid = openLot(12, "Public", "raid", "raid", 60, 0, 15, "/rsay")
+    local named = openLot(13, "Named", "raidbids", "raidbids", 30, 10, 5, "/3")
+    local sealed = openLot(14, "Sealed", "tell", "guild", 90, 0, 10, "/guildsay")
+    assert(officer.live == 3)
+    local newRules = E.defaults()
+    newRules.method, newRules.channels, newRules.output = "open", {group = true}, "group"
+    assert(officer:rules(newRules))
+
+    local function deliver(prefix, via, expected)
+        local cmd = assert(sender:drain())
+        assert(cmd == prefix .. " " .. expected, cmd)
+        assert(officer:line("Mira " .. via .. ", '" .. expected .. "'"), officer.message)
+    end
+    assert(sender:submit(12, 40, "Main", nil, "raid", "", ""))
+    assert(sender:submit(13, 60, "Main", nil, "raidbids", "", ""))
+    assert(sender:submit(14, 90, "Main", nil, "tell", "Rell", "Nara"))
+    deliver("/rsay", "tells the raid", "!bid 12 40 Main")
+    deliver("/2", "tells RaidBids:3", "!bid 13 60 Main")
+    deliver("/tell Rell", "tells you", "!bid 14 90 Main")
+    assert(sender:drain() == "/tell Nara !bid 14 90 Main")
+    assert(not sender:drain())
+    assert(sender.outgoing[12].channel == "raid" and sender.outgoing[13].channel == "raidbids")
+    assert(sender.outgoing[14].first == "Rell" and sender.outgoing[14].second == "Nara")
+    assert(not officer:line("Mira tells the group, '!bid 12 100 Main'"))
+    assert(not officer:line("Mira tells you, '!bid 12 100 Main'"))
+    assert(not officer:line("Mira tells the raid, '!bid 13 100 Main'"))
+    assert(not officer:line("Mira tells RaidBids:2, '!bid 13 100 Main'"))
+    assert(not officer:line("Mira tells RaidBids:2, '!pass 13'"))
+    assert(not officer:line("Mira tells the raid, '!pass 14'"))
+    assert(not officer:line("Mira tells the group, '!pass 12'"))
+    assert(raid.bids.mira.amount == 40 and named.bids.mira.amount == 60 and sealed.bids.mira.amount == 90)
+
+    -- Withdraw older offers out of sequence using their original destinations.
+    sender.p.outChannel, sender.p.receiver, sender.p.witness = "guild", "Orla", ""
+    assert(not sender:withdraw(99))
+    assert(sender:withdraw(12))
+    deliver("/rsay", "tells the raid", "!pass 12")
+    assert(not raid.bids.mira and named.bids.mira and sealed.bids.mira)
+    assert(sender:withdraw(14))
+    deliver("/tell Rell", "tells you", "!pass 14")
+    assert(sender:drain() == "/tell Nara !pass 14")
+    assert(not sealed.bids.mira and named.bids.mira)
+    assert(sender:withdraw(13))
+    deliver("/2", "tells RaidBids:3", "!pass 13")
+    assert(not named.bids.mira and not sender:drain())
+    assert(officer:line("Mira tells RaidBids:3, '!bid 13 65 Main'"))
+
+    local function callAt(t, prefix, id, details)
+        officer:tick(t)
+        local line = assert(officer:drain())
+        assert(line:find(prefix .. " Lot #" .. id .. " ", 1, true) == 1, line)
+        assert(line:find(details, 1, true) and not officer:drain(), line)
+    end
+    callAt(125, "/3", 13, "5s")
+    assert(officer:line("Mira tells RaidBids:3, '!bid 13 70 Main'"))
+    callAt(125, "/3", 13, "extended")
+    assert(raid.deadline == 160 and named.deadline == 135 and sealed.deadline == 190)
+    callAt(130, "/3", 13, "5s")
+    callAt(135, "/3", 13, "closed")
+    assert(officer.live == 2 and named.status == "review")
+    callAt(145, "/rsay", 12, "15s")
+    callAt(160, "/rsay", 12, "closed")
+    assert(officer.live == 1 and raid.status == "review")
+    callAt(180, "/guildsay", 14, "10s")
+    callAt(190, "/guildsay", 14, "closed")
+    assert(officer.live == 0 and sealed.status == "review")
+end
+
+-- Link capture is local to the selected officer channel. A copy can be
+-- released, restored, queued or opened exactly once until cancelled.
+do
+    local s = S.new("Rell", 0)
+    configure(s, 6)
+    s.p.pairOnly, s.p.autoCollect = true, false
+    local raw = "\x1200002A" .. ("0"):rep(50) .. "Moonstone\x12"
+    local function extract(body)
+        local links = {}
+        for link in body:gmatch("\x12[^\x12]+\x12") do
+            links[#links + 1] = {type = 0, link = link, text = "Moonstone"}
+        end
+        return links
+    end
+    local function parse(link)
+        if link == raw then return {itemID = 42, itemName = "Moonstone"} end
+    end
+    local function receive(header, body)
+        return s:line(header .. ", '" .. (body or raw) .. "'", nil, extract, parse)
+    end
+    local peer = "Nara tells LootCouncil:6"
+    assert(not receive(peer))
+    s.p.autoCollect = true
+    assert(not receive("Nara tells LootCouncil:1"))
+    assert(not receive("Nara tells General:6"))
+    assert(not receive("Lyra tells LootCouncil:6"))
+    assert(not receive("Nara tells you"))
+    assert(#s.inbox == 0)
+    assert(receive(peer, raw .. " and " .. raw) == 2)
+    assert(receive("You tell LootCouncil:6") == 1)
+    assert(#s.inbox == 3 and s.inbox[3].sender == "Rell")
+    s.p.skipDuplicates = true
+    assert(receive(peer) == 0 and #s.inbox == 3)
+    s.p.skipDuplicates = false
+    assert(s.live == 0 and #s.orders == 0 and not s:drain())
+    local a, b = s.inbox[1], s.inbox[2]
+    assert(a.key ~= b.key and a.itemId == 42 and b.sender == "Nara" and b.link == raw)
+    assert(s:release(a.key) and a.status == "released" and b.status == "unrolled")
+    assert(not s:enqueue("", nil, a.key) and not s:drain())
+    assert(s:release(a.key, true) and a.status == "unrolled")
+
+    local r = E.defaults()
+    r.duration = 43
+    assert(s:enqueue("", r, a.key) and a.status == "queued")
+    r.duration = 20
+    assert(not s:enqueue("", r, a.key))
+    assert(s:dequeue(1, true) and a.status == "auction")
+    local l = s.db.lots[a.lot]
+    assert(l.item == "Moonstone" and l.itemId == 42 and l.rules.duration == 43)
+    assert(not s:open("", nil, r, a.key))
+    assert(not receive("Mira tells you", "!bid " .. l.id .. " 55 Main " .. raw))
+    assert(not next(l.bids))
+    assert(s:act("cancel", l.id) and a.status == "unrolled")
+    assert(s:enqueue("", r, b.key) and s:dequeue(1, false) and b.status == "unrolled")
+    local again = assert(s:open("", nil, r, b.key))
+    assert(s:line("Mira tells you, '!bid " .. again.id .. " 55 Main'"))
+    assert(s:act("close", again.id) and s:act("award", again.id))
+    assert(b.status == "awarded" and a.status == "unrolled")
+    local loaded = S.new("Rell", 8, P.clone(s:save()))
+    assert(loaded:sourceDrop(b.key).status == "awarded")
+    assert(loaded:sourceDrop(a.key).link == raw and loaded.nextDrop == s.nextDrop)
+end
+
 -- A matching displayed roll can be reviewed, never applied automatically.
 -- Without a unique range there is no reliable link to a specific item.
 local rolls = S.new("Judge", 0)
@@ -220,4 +450,4 @@ assert(rolls.roll.id == 1 and not next(rolls.db.lots[1].bids))
 assert(rolls:open("Bracelet"))
 rolled()
 assert(#rolls.incoming == 1 and not next(rolls.db.lots[2].bids))
-print("session: officer sync, approval gates, layouts, reports, timers, routes and roll review passed")
+print("session: officer sync, manual tag decisions, approvals, layouts, reports, timers, routes, inbox and rolls passed")

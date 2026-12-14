@@ -1,4 +1,5 @@
 local E, P, C = require('engine'),require('profile'),require('chat')
+local reserved={raid=true,group=true,tell=true,say=true,auction=true,guild=true}
 local S = {}
 S.__index=S
 
@@ -12,15 +13,19 @@ function S.new(name,now,saved)
     local self=setmetatable({
         name=name, now=now, page='Live', visible=true, viewCache={}, draft={}, queue={},
         audit={}, notices={}, parts={}, compare={}, orders={}, favorites={}, night=1, profiles={},
-        incoming={}, invitations={}, p=P.preferences(), db=E.new(), message='', dirty=false
+        incoming={}, invitations={}, outgoing={}, inbox={}, invites={}, nextDrop=1, p=P.preferences(), db=E.new(), message='', dirty=false
     }, S)
     if saved then
-        assert(saved.version==1 and type(saved.db)=='table' and E.validate(saved.db.rules),
+        if saved.version==1 then
+            saved=P.migrate(saved)
+            self.message='Upgraded preferences and awards. Reopen outstanding legacy items as new lots.'
+        end
+        assert(saved.version==2 and type(saved.db)=='table' and E.validate(saved.db.rules),
             'Unknown or damaged Bidwatch file')
         for k in pairs(self.p) do
             if type(saved.p[k])==type(self.p[k]) then self.p[k]=saved.p[k] end
         end
-        for _,k in ipairs({'db','night','orders','profiles','favorites','audit','selected'}) do
+        for _,k in ipairs({'db','night','orders','profiles','favorites','audit','selected','inbox','nextDrop'}) do
             if saved[k]~=nil then self[k]=saved[k] end
         end
         -- A disconnected monitor may have missed a tell or withdrawal. Never
@@ -43,7 +48,7 @@ function S.new(name,now,saved)
 end
 
 function S:save()
-    return {version=1,db=self.db,p=self.p,night=self.night,orders=self.orders,profiles=self.profiles,
+    return {version=2,inbox=self.inbox,nextDrop=self.nextDrop,db=self.db,p=self.p,night=self.night,orders=self.orders,profiles=self.profiles,
         favorites=self.favorites,audit=self.audit,selected=self.selected}
 end
 
@@ -88,12 +93,18 @@ function S:view(which)
     return self:result(ok,err)
 end
 
-function S:rules(r)
+function S:validate(r)
     local clean,err=E.validate(r)
     if not clean then return self:result(nil,err) end
     if clean.channels[self.p.officerChannel] or clean.output==self.p.officerChannel or clean.output=='tell' then
         return self:result(nil,'Choose a separate officer channel and a public announcement channel.')
     end
+    return clean
+end
+
+function S:rules(r)
+    local clean,err=self:validate(r)
+    if not clean then return nil,err end
     self.db.rules,self.draft=clean,P.clone(clean)
     return self:result(true,nil,'Saved for future lots. Active rules are locked.')
 end
@@ -126,8 +137,94 @@ function S:announce(l,text,untilTime)
     end
 end
 
-function S:open(item,id,override)
-    local r=override or self.db.rules
+function S:sourceDrop(key)
+    if not key then return end
+    for _,d in ipairs(self.inbox) do if d.key==key then return d end end
+end
+
+-- Each physical link represents a separate copy, even when two identical
+-- items occur on a single line. Capture never starts or announces an auction.
+function S:collect(msg)
+    if not self.p.autoCollect or msg.channel~=self.p.officerChannel or not msg.slot
+        or msg.slot~=self.p.slots[msg.channel] then return end
+    local sender=msg.own and self.name or msg.sender
+    local r=self.db.rules
+    if self.p.pairOnly and sender:lower()~=r.lead:lower() and sender:lower()~=r.second:lower() then return end
+    local collected,seen={},{}
+    if self.p.skipDuplicates then
+        for _,d in ipairs(self.inbox) do
+            if d.status=='unrolled' then seen[d.itemId]=true end
+        end
+    end
+    for _,v in ipairs(msg.items) do
+        if not seen[v.id] then
+            collected[#collected+1]=v
+            if self.p.skipDuplicates then seen[v.id]=true end
+        end
+    end
+    if #collected==0 then return 0 end
+    if #self.inbox+#collected>500 then
+        self.message='Item inbox full. Review this line manually.'
+        return
+    end
+    for _,v in ipairs(collected) do
+        self.inbox[#self.inbox+1]={key=self.nextDrop,item=v.name,itemId=v.id,link=v.link,
+            sender=sender,channel=msg.channel,status='unrolled'}
+        self.nextDrop=self.nextDrop+1
+    end
+    self.message=#collected..' item link(s) from '..sender..' added to Unrolled.'
+    self.dirty=true
+    return #collected
+end
+
+function S:release(key,restore)
+    local d=self:sourceDrop(key)
+    if not d or d.status~=(restore and 'released' or 'unrolled') then return self:result(nil,'Item already processed.') end
+    d.status=restore and 'unrolled' or 'released'
+    self:log(d.status..'   '..d.item..'   #'..d.key)
+    return self:result(d,nil,restore and 'Returned to Unrolled.' or 'Released locally. No auction or chat message.')
+end
+
+function S:enqueue(item,r,key)
+    local d=self:sourceDrop(key)
+    if key and (not d or d.status~='unrolled') then return self:result(nil,'Item already processed.') end
+    if d then item=d.item end
+    if not item:match('%S') or #item>512 or #self.orders>=50 then return self:result(nil,'Check the item or the 50-item limit.') end
+    local rules,why=self:validate(r or self.db.rules)
+    if not rules then return nil,why end
+    self.orders[#self.orders+1]={item=item,rules=rules,key=key}
+    if d then d.status='queued' end
+    return self:result(true,nil,'Queued with its own auction rules.')
+end
+
+function S:dequeue(i,start)
+    local q=self.orders[i]
+    if not q then return self:result(nil,'Queue entry missing.') end
+    if type(q)=='string' then q={item=q} end
+    local d=self:sourceDrop(q.key)
+    if d then d.status='unrolled' end
+    if start then
+        local l,why=self:open(q.item,nil,q.rules,q.key)
+        if not l then
+            if d then d.status='queued' end
+            return nil,why
+        end
+    end
+    table.remove(self.orders,i)
+    self.dirty=true
+    return true
+end
+
+function S:open(item,id,override,key)
+    local d=self:sourceDrop(key)
+    if key and (not d or d.status~='unrolled') then return self:result(nil,'Item already processed.') end
+    if d then item=d.item end
+    local r,why=self:validate(override or self.db.rules)
+    if not r then return nil,why end
+    for ch in pairs(r.channels) do
+        if not reserved[ch] and not self.p.slots[ch] then return self:result(nil,'Map the '..ch..' bid channel first.') end
+    end
+    if not reserved[r.output] and not self.p.slots[r.output] then return self:result(nil,'Map the announcement channel first.') end
     if r.dual and self.name:lower()~=r.lead:lower() and self.name:lower()~=r.second:lower() then
         return self:result(nil,'Choose your own character as one of the two officers.')
     end
@@ -137,6 +234,11 @@ function S:open(item,id,override)
     if #self.ids>=100 and self.live>=100 then return self:result(nil,'Close a live lot first.') end
     local l,err=E.open(self.db,trim(item),self.now,r,id)
     if not l then return self:result(nil,err) end
+    if d then
+        d.status,d.lot='auction',l.id
+        l.dropKey,l.itemId=d.key,d.itemId
+    end
+    self.invites[l.id]=nil
     self.selected,self.page=l.id,'Live'
     self:result(l,nil,'Opened #'..l.id)
     self:log('Opened #'..l.id..' '..l.item)
@@ -157,7 +259,7 @@ function S:bid(b)
     local ok,err
     if b.pass then ok,err=E.pass(self.db,b.id,b,self.now)
     else ok,err=E.bid(self.db,b.id,b,self.now) end
-    if l.status~='live' then self:refresh() end
+    if l.status~='live' and not ok then self:refresh() end
     local msg=('#%d %s via %s '):format(b.id,b.sender,b.channel)
     msg=msg..(ok and (b.pass and 'passed' or 'accepted') or 'declined')
     -- Private amounts and validation details stay out of the public-facing log.
@@ -166,16 +268,28 @@ function S:bid(b)
     return self:result(ok,err,msg)
 end
 
+function S:verify(id,sender,accepted)
+    local ok,err=E.verify(self.db,id,sender,accepted,self.now)
+    if not ok then return self:result(nil,err) end
+    local msg='#'..id..' '..sender..(accepted and ' verified' or ' excluded')
+    self:log(msg)
+    return self:result(ok,nil,msg)
+end
+
 function S:act(action,id,arg)
     local l=self.db.lots[id]
     if not l then return self:result(nil,'No lot selected.') end
     local ok,err
     if action=='extend' then ok,err=E.extend(self.db,id,arg,self.now)
     elseif action=='resolve' then ok,err=E.resolve(self.db,id,arg)
+    elseif action=='cost' then ok,err=E.setCost(self.db,id,arg)
     elseif action=='close' or action=='cancel' or action=='reopen' or action=='award' or action=='rolloff' then
         ok,err=E[action](self.db,id,self.now)
     end
     if not ok then return self:result(nil,err) end
+    local d=self:sourceDrop(l.dropKey)
+    if d and action=='cancel' then d.status,d.lot='unrolled',nil end
+    if d and action=='award' then d.status='awarded' end
     self.compare[id],self.notices[id]=nil,nil
     self:log('#'..id..' '..action)
     self:result(ok,nil,'#'..id..' '..l.status)
@@ -221,17 +335,16 @@ function S:nightReset()
             return self:result(nil,'Award or cancel outstanding lots first.')
         end
     end
-    for _,p in pairs(self.db.players) do p.wins=0 end
     self.db.lots,self.favorites,self.orders,self.compare,self.notices={},{},{},{},{}
     self.night,self.reportId=self.night+1,nil
     self.db.night=self.night
-    self.incoming,self.invite,self.queue={},nil,{}
-    self.invitations,self.lastBid,self.roll={},nil,nil
+    self.incoming,self.queue={},{}
+    self.invitations,self.outgoing,self.roll,self.invites={},{},nil,{}
+    self.inbox={}
     self:log('Started night '..self.night)
-    return self:result(true,nil,'Balances and past awards kept.')
+    return self:result(true,nil,'New night started. Past awards kept.')
 end
 
-local reserved={raid=true,group=true,tell=true,say=true,auction=true,guild=true}
 function S:channel(name,slot,officer)
     if #self.queue>0 then return self:result(nil,'Wait for pending chat before changing channel mappings.') end
     name=trim(name):lower()
@@ -251,7 +364,7 @@ function S:channel(name,slot,officer)
             end
         end
         self.p.officerChannel=name
-        self.parts,self.proposal={},nil
+        self.parts,self.proposal,self.invites={},nil,{}
     end
     self.p.slots[name]=slot
     return self:result(true,nil,'Mapped '..name..' to /'..slot..'. Check your joined channels.')
@@ -279,8 +392,10 @@ function S:sync(kind,id)
             return self:result(nil,'Select a public report up to 4096 bytes, without webhook links.')
         end
     elseif kind=='lot' and l and l.status=='live' then
-        text=C.digest(P.encode(r))..' '..l.item
+        text=C.digest(P.encode(self.db.rules))..' '..P.encode(r)..' '..l.item
     elseif kind=='approve' and l and l.status=='review' and r.dual and E.winner(self.db,id) then
+        if E.pending(self.db,id)>0 then return self:result(nil,'Verify the declared bids first.') end
+        if r.method=='percent' and not l.manualCost then return self:result(nil,'Enter the externally determined cost first.') end
         record=E.record(self.db,id)
         text=C.digest(record)
     else return self:result(nil,'Check the lot status and winner first.') end
@@ -329,25 +444,28 @@ function S:officer(msg)
             self.proposal={rules=r,from=msg.sender,base=P.encode(self.db.rules),diff=P.diff(self.db.rules,r)}
             self.message='New proposal. Review it in Officers.'
         elseif data.kind=='lot' and id and id>=1 and id<=999999999 and id%1==0 then
-            local code,item=data.text:match('^(%x+) ([^%c]+)$')
-            if not code or #item>512 then return end
-            self.invite={code=code,item=item,id=id,from=msg.sender}
+            local code,policy,item=data.text:match('^(%x+) (%S+) ([^%c]+)$')
+            if not code or #item>512 or self.db.lots[id] then return end
+            local r=P.decode(policy)
+            if not r or not r.dual or peer(self.name,r)~=sender then return end
+            if not self.invites[id] and #P.keys(self.invites)>=50 then return end
+            self.invites[id]={code=code,item=item,id=id,from=msg.sender,rules=r}
             self.message='Check the lot invitation in Officers.'
         end
     end
 end
 
-function S:accept(which)
+function S:accept(which,lotId)
     if which=='rules' and self.proposal then
         local q=self.proposal
         if q.base~=P.encode(self.db.rules) then return self:result(nil,'Local defaults changed. Request a new proposal.') end
         if self:rules(q.rules) then self.proposal=nil; return true end
-    elseif which=='lot' and self.invite then
-        local v=self.invite
+    elseif which=='lot' and self.invites[lotId] then
+        local v=self.invites[lotId]
         if v.code~=C.digest(P.encode(self.db.rules)) or peer(self.name,self.db.rules)~=v.from:lower() then
             return self:result(nil,'Officer rules differ. Compare defaults first.')
         end
-        if self:open(v.item,v.id) then self.invite=nil; return true end
+        if self:open(v.item,v.id,v.rules) then self.invites[lotId]=nil; return true end
     elseif which=='approval' then
         local id=self.selected
         local v,l=self.compare[id],self.db.lots[id]
@@ -361,6 +479,8 @@ end
 
 function S:submit(id,amount,tag,char,channel,first,second)
     if channel==self.p.officerChannel then return self:result(nil,'Use a bid channel.') end
+    first,second=first or '',second or ''
+    if channel~='tell' then first,second='','' end
     local text,err=C.compose(id,amount,tag,char)
     if not text then return self:result(nil,err) end
     local commands={}
@@ -381,8 +501,18 @@ function S:submit(id,amount,tag,char,channel,first,second)
     for i,cmd in ipairs(commands) do
         table.insert(self.queue,at+i-1,{cmd=cmd,expires=self.now+5,bidder=true})
     end
-    self.lastBid={id=id,text=text,channel=channel,first=first,second=second}
+    if amount then
+        self.outgoing[id]={id=id,text=text,channel=channel,first=first,second=second}
+    else
+        self.outgoing[id]=nil
+    end
     return self:result(true,nil,'Queued '..#commands..' message(s). Verify receipt in chat.')
+end
+
+function S:withdraw(id)
+    local b=self.outgoing[id]
+    if not b then return self:result(nil,'No outgoing bid for that lot.') end
+    return self:submit(b.id,nil,nil,nil,b.channel,b.first,b.second)
 end
 
 local function attach(b,lookup)
@@ -409,7 +539,15 @@ function S:opening(msg)
     if self.p.alertNew then self.message='New bid invitation from '..msg.sender..'. Check Bid.' end
 end
 
-function S:line(line,lookup)
+function S:line(line,lookup,extract,parse)
+    if line:find(string.char(18),1,true) then
+        C.roll(nil)
+        if extract and parse and self.p.autoCollect and self.p.officerChannel~='' then
+            local msg=C.items(line,extract,parse)
+            if msg then return self:collect(msg) end
+        end
+        return
+    end
     local roll=C.roll(line,self.now)
     if roll and roll.low==0 then
         local match
@@ -422,7 +560,7 @@ function S:line(line,lookup)
         end
         if match then
             -- Rolls carry no recipient designation. Require an officer to confirm
-            -- linked characters, Need/Greed, and the associated channel.
+            -- recipients, Need/Greed, and the associated channel.
             self.roll={id=match.id,sender=roll.sender,amount=roll.amount}
             bounded(self.incoming,self.roll,100)
             self.message='New roll to verify in Intake.'
@@ -431,6 +569,7 @@ function S:line(line,lookup)
     end
     local msg=C.parse(line)
     if not msg then return end
+    if msg.slot and msg.slot~=self.p.slots[msg.channel] then return end
     if msg.channel==self.p.officerChannel then return self:officer(msg) end
     if self.p.showIncoming and msg.text:sub(1,10)=='Bidwatch #' then return self:opening(msg) end
     local b=C.command(msg.text)

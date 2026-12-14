@@ -45,7 +45,7 @@ function E.defaults()
         dual=false, lead="", second="", channels={tell=true}, routes={},
         place="any", distance=150, raise="fixed", multiple=1, threshold=100, high=10,
         canPass=true, rejoin=true, leaderPass=true, cutoff=0,
-        registered=false, trio=true, alt="cap", cap=75, penalty=20, mainFirst=false,
+        alt="free", cap=75, penalty=20, mainFirst=false,
         tie="review", edits="higher", attendance=0, winLimit=0, percent=10, rollMax=100, recipient="",
     }
 end
@@ -160,88 +160,54 @@ function E.new()
     return {rules=E.defaults(), players={}, lots={}, ledger={}, nextId=1, pending={}, night=1}
 end
 
-function E.player(s, name)
-    local key=nameKey(name)
-    if not key then return end
-    for _,p in pairs(s.players) do
-        for _,n in ipairs(p.mains) do
-            if key==n:lower() then return p,#p.mains==3 and "MT" or "Main" end
-        end
-        for _,n in ipairs(p.alts) do
-            if key==n:lower() then return p,"Alt" end
-        end
-    end
+-- Optional per-character information for roll and priority methods. Bidding
+-- never depends on a character list except where a method needs its inputs.
+function E.player(s,name)
+    return s.players[nameKey(name)]
 end
 
-function E.register(s, owner, input)
-    local key=nameKey(owner)
-    if not key or type(input)~="table" then return nil,"Invalid player" end
+function E.metadata(s,name,input)
+    local key=nameKey(name)
+    if not key or type(input)~="table" then return nil,"Invalid character" end
     local old=s.players[key]
-    local p={owner=owner,mains={},alts={},balance=0,attendance=100,wins=0,ep=0,gp=1,priority=0,bonus=0,reserve=false}
-    for k,value in pairs(p) do
-        if type(value)~="table" and k~="owner" then
+    local p={name=name,attendance=100,ep=0,gp=1,priority=0,bonus=0,reserve=false}
+    for k,v in pairs(input) do
+        if p[k]==nil then return nil,"Unknown character field: "..tostring(k) end
+        if k=="reserve" then
+            if type(v)~="boolean" then return nil,"Invalid reserve" end
+        elseif k~="name" and not integer(v,k=="gp" and 1 or 0,k=="attendance" and 100 or maxPoints) then
+            return nil,"Invalid "..k
+        end
+    end
+    for k in pairs(p) do
+        if k~="name" then
             if input[k]~=nil then p[k]=input[k] elseif old then p[k]=old[k] end
-            if k=="reserve" then
-                if type(p[k])~="boolean" then return nil,"Invalid reserve" end
-            elseif not integer(p[k],k=="gp" and 1 or 0,k=="attendance" and 100 or maxPoints) then
-                return nil,"Invalid "..k
-            end
-        end
-    end
-    local names={}
-    for _,part in ipairs({"mains","alts"}) do
-        local list=input[part]
-        if list==nil then list=old and old[part] or (part=="mains" and {owner} or {}) end
-        if type(list)~="table" then return nil,"Invalid "..part end
-        local n=0
-        for i,char in pairs(list) do
-            local c=nameKey(char)
-            if not integer(i,1,128) or not c or names[c] then return nil,"Invalid or duplicate character" end
-            local prev=E.player(s,char)
-            if (prev and prev~=old) or (s.players[c] and c~=key) then return nil,"Character already linked" end
-            names[c]=true
-            p[part][i]=char
-            n=n+1
-        end
-        for i=1,n do if not p[part][i] then return nil,"Invalid "..part end end
-    end
-    if #p.mains~=1 and #p.mains~=3 then return nil,"Choose one main or a complete Main Trio" end
-    local linked=E.player(s,owner)
-    if linked and linked~=old then return nil,"Owner already linked" end
-    for _,lot in pairs(s.lots) do
-        if lot.status=="live" or lot.status=="review" then
-            if lot.bids[key] or lot.passed[key] then return nil,"Player already participated in this lot" end
-            for character in pairs(names) do
-                if lot.bids[character] or lot.passed[character] then return nil,"Character already participated in this lot" end
-            end
         end
     end
     s.players[key]=p
     return p
 end
 
-function E.available(s,name,exceptId)
-    local p=s.players[nameKey(name)] or E.player(s,name)
-    if not p then return nil end
-    local available=p.balance
-    for id,l in pairs(s.lots) do
-        if id~=exceptId and (l.status=="live" or l.status=="review") then
-            local bid=l.bids[p.owner:lower()]
-            if bid then available=available-bid.hold end
-        end
-    end
-    return available
-end
-
 local function validTime(now)
     return type(now)=="number" and now>=0 and now<=1e12
+end
+
+local function invalidateReview(l)
+    l.revision=(l.revision or 0)+1
+    l.approvals,l.approvedRecord={},nil
+end
+
+local function needsVerification(row)
+    return row.tag~="Main" or row.sender:lower()~=row.char:lower()
 end
 
 local function clock(l,now)
     l.round=(l.round or 0)+1
     l.started,l.last,l.deadline=now,now,now+l.rules.duration
     l.status="live"
-    l.called,l.approvals,l.resolved,l.approvedRecord={},{},nil,nil
+    l.called,l.resolved,l.manualCost={},nil,nil
+    for _,row in pairs(l.bids) do row.verified=not needsVerification(row) end
+    invalidateReview(l)
 end
 
 function E.open(s,item,now,rules,id)
@@ -266,7 +232,7 @@ function E.open(s,item,now,rules,id)
     if rules==nil then rules=s.rules end
     local r,err=E.validate(rules)
     if not r then return nil,err end
-    local lot={id=id,item=item,rules=r,bids={},passed={},log={},seq=0}
+    local lot={id=id,item=item,rules=r,bids={},passed={},excluded={},log={},seq=0}
     if r.method=="dkproll" then lot.phase="open" end
     clock(lot,now)
     s.lots[id]=lot
@@ -392,44 +358,30 @@ function E.rolloff(s,id,now)
     return l
 end
 
-local function mainTag(p,key,r)
-    if not p then return "Main" end
-    for _,name in ipairs(p.mains) do
-        if name:lower()==key then
-            if #p.mains==3 and r.trio then return "MT" end
-            return p.mains[1]:lower()==key and "Main" or "Alt"
-        end
-    end
-    return "Alt"
+local tags={mt="MT",alt="Alt",main="Main"}
+local function declaration(input)
+    if input==nil or input=="" then return "Main" end
+    if type(input)=="string" then return tags[input:lower()] end
 end
 
 local function identify(s,l,input,pass)
-    if type(input)~="table" then return nil,"Invalid bid" end
-    local sender=nameKey(input.sender)
-    local char=nameKey(input.char or input.sender)
-    if not sender or not char then return nil,"Invalid character" end
-    local r=l.rules
-    local p=E.player(s,input.sender)
-    if not p and (r.registered or s.players[sender]) then return nil,"Registration required" end
-    if sender~=char and (not p or p~=E.player(s,input.char)) then
-        return nil,"The recipient must belong to the sender"
-    end
+    if type(input)~="table" or not nameKey(input.sender) then return nil,"Invalid sender" end
     if not l.rules.channels[input.channel] then return nil,"Channel not enabled" end
-    local owner=p and p.owner or input.sender
-    local tag=mainTag(p,char,r)
+    local char=input.sender
+    if not pass and input.char~=nil and input.char~="" then char=input.char end
+    if not nameKey(char) then return nil,"Invalid recipient" end
+    local tag=pass and "Main" or declaration(input.tag)
+    if not tag then return nil,"Declare Main, MT or Alt" end
+    local p=E.player(s,char)
     if not pass then
-        local declared=input.tag
-        if declared==nil or declared=="" then declared="Main" end
-        if type(declared)~="string" or declared:lower()~=tag:lower() then
-            return nil,"Declare this character as "..tag
-        end
-        if tag=="Alt" and r.alt=="disabled" then return nil,"Alt bidding is off" end
-        if r.attendance>0 and (not p or p.attendance<r.attendance) then
-            return nil,"Attendance below minimum"
+        if tag=="Alt" and l.rules.alt=="disabled" then return nil,"Alt bidding is off" end
+        if l.rules.attendance>0 and (not p or p.attendance<l.rules.attendance) then
+            return nil,"Attendance below minimum or unknown"
         end
     end
-    return {owner=owner,tag=tag,sender=input.sender,char=input.char or input.sender,
-        channel=input.channel,attendance=p and p.attendance or 0},p
+    local row={sender=input.sender,tag=tag,char=char,channel=input.channel,attendance=p and p.attendance or 0}
+    row.verified=not needsVerification(row)
+    return row,p
 end
 
 local function hasLocation(r,b)
@@ -441,12 +393,10 @@ local function hasLocation(r,b)
     return true
 end
 
-local function wins(s,owner)
-    local p=s.players[owner]
-    if p then return p.wins end
+local function wins(s,sender)
     local n=0
     for _,a in ipairs(s.ledger) do
-        if (a.night or 1)==(s.night or 1) and a.owner:lower()==owner then n=n+1 end
+        if (a.night or 1)==(s.night or 1) and (a.sender or a.winner):lower()==sender then n=n+1 end
     end
     return n
 end
@@ -463,9 +413,10 @@ local function tier(r,tag)
     return tag=="Alt" and (r.mainFirst or r.method=="plusone") and 1 or 0
 end
 
+local manual={fixed=true,percent=true,attendance=true,council=true}
 local function tied(r,a,b)
     if a.tier~=b.tier or a.group~=b.group or a.score~=b.score then return false end
-    if r.method=="council" then return true end
+    if manual[r.method] then return true end
     if r.tie=="attendance" then return a.attendance==b.attendance end
     return r.tie~="earliest"
 end
@@ -500,18 +451,19 @@ function E.ties(s,id)
     return matches
 end
 
-function E.resolve(s,id,char)
+function E.resolve(s,id,sender)
     local l=s.lots[id]
     if not l or l.status~="review" then return nil,"Close bidding before settling ties" end
-    local key=nameKey(char)
+    local key=nameKey(sender)
+    -- Different senders may bid for the same recipient. Select the offer by sender.
     for _,bid in ipairs(E.ties(s,id)) do
-        if bid.char:lower()==key then
-            l.resolved=bid.owner:lower()
-            l.approvals={}
+        if bid.sender:lower()==key then
+            l.resolved=key
+            invalidateReview(l)
             return bid
         end
     end
-    return nil,"Choose a tied character"
+    return nil,"Choose a tied bidder"
 end
 
 function E.winner(s,id)
@@ -538,6 +490,7 @@ function E.price(s,id)
         end
         return winner.floor
     end
+    if r.method=="percent" then return l.manualCost or 0 end
     return winner.cost
 end
 
@@ -548,42 +501,43 @@ local function stepAt(route,amount)
     return route.step
 end
 
-function E.nextBid(s,id,ch,character)
+function E.nextBid(s,id,ch,sender,declared)
     local l=s.lots[id]
     if not l or not l.rules.channels[ch] then return nil,"Channel not enabled" end
     local r,route=l.rules,routeFor(l.rules,ch)
     local kind=kinds[r.method]
     if kind=="roll" then return 0 end
     if kind=="claim" then return route.min end
-    local p=E.player(s,character)
-    local key=nameKey(character)
-    local owner=p and p.owner:lower() or key
+    local key=nameKey(sender)
+    local tag=declaration(declared)
+    if not tag then return nil,"Declare Main, MT or Alt" end
     local required=route.min
     if kind=="public" then
         -- A main-first opening has independent public floors for the two tiers.
-        local tag=mainTag(p,key,r)
         for _,row in ipairs(E.rank(s,id)) do
             if row.tier==tier(r,tag) then
                 required=math.max(required,unweight(r,tag,row.score+stepAt(route,row.score)))
                 break
             end
         end
-    elseif r.edits=="higher" and l.bids[owner] then
-        local prev=l.bids[owner].amount
+    end
+    -- A change of declaration must not bypass the sender's own raise rule,
+    -- even when the new declaration competes in another priority tier.
+    if r.edits=="higher" and l.bids[key] then
+        local prev=l.bids[key].amount
         required=math.max(required,prev+stepAt(route,prev))
     end
     return math.ceil(required/route.multiple)*route.multiple
 end
 
--- Ranking points, reserved DKP and actual prices are separate quantities.
--- Claims snapshot their priority, so a later award cannot change a closed lot.
+-- Snapshot ranking inputs when the bid arrives. Where the ranking belongs to
+-- an external point system, the officer chooses among eligible claimants.
 local function qualify(s,l,row,p,input,route,winCount)
     local r=l.rules
     local method,kind=r.method,kinds[r.method]
     local amount=input.amount
     local floor=route.min
     local score,cost,group=amount,amount,0
-    local balance=E.available(s,row.owner,l.id)
     local currency="DKP"
     if kind=="roll" then
         if input.roll~=true or not integer(amount,0,r.rollMax) then return nil,"Require a server roll in range" end
@@ -593,42 +547,37 @@ local function qualify(s,l,row,p,input,route,winCount)
         if method=="needgreed" then group=input.need==true and 0 or 1 end
         cost,currency=0,"free"
     elseif kind=="claim" then
-        if method~="council" and method~="hardreserve" and not p then
-            return nil,"This method requires registration"
-        end
         if method=="hardreserve" and row.char:lower()~=r.recipient:lower() then
             return nil,"Reserved for "..r.recipient
         end
         if method=="council" or method=="hardreserve" then
             score,cost,currency=0,0,"free"
         elseif method=="epgp" then
+            if not p then return nil,"Enter EP and GP for the recipient" end
             score,cost,currency=p.ep/p.gp,r.min,"GP"
         elseif method=="priority" or method=="suicide" then
-            if p.priority==0 then return nil,"Not on the priority list" end
+            if not p or p.priority==0 then return nil,"Not on the priority list" end
             score,cost,currency=maxPoints+1-p.priority,0,"free"
         else
-            score,cost=balance,r.min
-            if method=="attendance" then score=math.floor(balance*p.attendance/100) end
-            if method=="percent" then cost=math.max(r.min,math.ceil(balance*r.percent/100)) end
+            score,cost=0,method=="percent" and 0 or r.min
         end
         amount=cost
     else
         if not integer(amount,1,maxPoints) then return nil,"Invalid bid amount" end
-        local nextBid=E.nextBid(s,l.id,row.channel,row.char)
+        local nextBid=E.nextBid(s,l.id,row.channel,row.sender,row.tag)
         if amount<nextBid then return nil,"Minimum bid is "..nextBid end
         if amount%route.multiple~=0 then return nil,"Bid in multiples of "..route.multiple end
         if method=="platinum" then currency="pp" end
     end
-    if row.tag=="Alt" and r.alt=="cap" and currency=="DKP" and amount>r.cap then
+    local minimumCharge=method=="percent" and r.min or amount
+    if row.tag=="Alt" and r.alt=="cap" and currency=="DKP" and minimumCharge>r.cap then
         return nil,"Alt cap is "..r.cap
     end
-    local hold=currency=="DKP" and amount or 0
-    if balance and hold>balance then return nil,"Only "..balance.." DKP available" end
     if row.tag=="Alt" and r.alt=="penalty" and currency=="DKP" then
         score=math.floor(score*bonusFactor(r,row.tag)/100)
     end
     row.amount,row.score,row.cost,row.group=amount,score,cost,group
-    row.tier,row.hold,row.floor,row.currency=tier(r,row.tag),hold,floor,currency
+    row.tier,row.floor,row.currency=tier(r,row.tag),floor,currency
     return row
 end
 
@@ -643,7 +592,7 @@ function E.bid(s,id,input,now)
     if not l then return nil,err end
     local row,p=identify(s,l,input,false)
     if not row then return nil,p end
-    local key=row.owner:lower()
+    local key=row.sender:lower()
     local r=l.rules
     local prev=l.bids[key]
     if prev and (r.edits=="first" or kinds[r.method]=="roll" or kinds[r.method]=="claim") then
@@ -652,16 +601,16 @@ function E.bid(s,id,input,now)
     if l.passed[key] and (not r.rejoin or kinds[r.method]=="roll") then return nil,"Re-entry disabled" end
     local route=routeFor(r,row.channel)
     if not hasLocation(route,input) then return nil,"Location requirement not met" end
-    local count=wins(s,key)
+    local count=(r.winLimit>0 or r.method=="plusone") and wins(s,key) or 0
     if r.winLimit>0 and count>=r.winLimit then return nil,"Win limit reached" end
     local ok,reason=qualify(s,l,row,p,input,route,count)
     if not ok then return nil,reason end
-    if prev and row.amount==prev.amount and row.char:lower()==prev.char:lower() then
+    if prev and row.amount==prev.amount and row.tag==prev.tag and row.char:lower()==prev.char:lower() then
         return nil,"Duplicate bid"
     end
     l.seq=l.seq+1
     row.time,row.seq=now,l.seq
-    l.bids[key],l.passed[key]=row,nil
+    l.bids[key],l.passed[key],l.excluded[key]=row,nil,nil
     log(l,row,prev and "revise" or "bid",now)
     if r.quiet>0 then extend(s,l,now+r.quiet,now) end
     return row
@@ -672,7 +621,7 @@ function E.pass(s,id,input,now)
     if not l then return nil,err end
     local row,reason=identify(s,l,input,true)
     if not row then return nil,reason end
-    local key=row.owner:lower()
+    local key=row.sender:lower()
     local prev,r=l.bids[key],l.rules
     if l.passed[key] then return nil,"Already passed" end
     if prev then
@@ -685,6 +634,63 @@ function E.pass(s,id,input,now)
     l.bids[key],l.passed[key]=nil,true
     log(l,prev or row,"pass",now)
     return prev or row
+end
+
+function E.pending(s,id)
+    local n=0
+    local l=s.lots[id]
+    if l then
+        for _,bid in pairs(l.bids) do
+            if not bid.verified then n=n+1 end
+        end
+    end
+    return n
+end
+
+function E.verify(s,id,sender,accepted,now)
+    local l=s.lots[id]
+    if not l or l.status~="review" then return nil,"Close bidding before verification" end
+    if now~=nil and (not validTime(now) or now<l.closed) then return nil,"Invalid time" end
+    local key=nameKey(sender)
+    local row=l.bids[key]
+    if not row or type(accepted)~="boolean" then return nil,"Choose an active bid and a decision" end
+    if accepted then
+        if row.verified then return nil,"Already verified" end
+        row.verified=true
+    else
+        -- Keep excluded offers separate from passes and missing messages.
+        row.verified=false
+        l.bids[key],l.excluded[key]=nil,row
+    end
+    log(l,row,accepted and "verify" or "exclude",now or l.closed)
+    l.resolved,l.manualCost=nil,nil
+    invalidateReview(l)
+    return row
+end
+
+function E.setCost(s,id,amount)
+    local l=s.lots[id]
+    if not l or l.status~="review" or l.rules.method~="percent" then
+        return nil,"Manual charge is only for percentage auctions in review"
+    end
+    local winner=E.winner(s,id)
+    if not winner or E.pending(s,id)>0 then return nil,"Verify bids and choose the winner first" end
+    if not integer(amount,l.rules.min,maxPoints) then return nil,"Enter a whole charge at least "..l.rules.min end
+    if winner.tag=="Alt" and l.rules.alt=="cap" and amount>l.rules.cap then
+        return nil,"Alt cap is "..l.rules.cap
+    end
+    if amount~=l.manualCost then
+        l.manualCost=amount
+        invalidateReview(l)
+    end
+    return amount
+end
+
+local function reviewError(s,id)
+    local l=s.lots[id]
+    if E.pending(s,id)>0 then return "Verify or exclude all flagged bids" end
+    if not E.winner(s,id) then return next(l.bids) and "Resolve the tie" or "No eligible bids" end
+    if l.rules.method=="percent" and not l.manualCost then return "Enter the final charge" end
 end
 
 -- Local comparison uses a deterministic, length-prefixed representation. Numeric
@@ -705,18 +711,25 @@ local function canonical(v)
     return table.concat(parts)
 end
 
+local function comparable(l,bids)
+    local rows={}
+    local r=l.rules
+    local checkAttendance=r.attendance>0 or r.tie=="attendance" or r.method=="attendance"
+    for key,row in pairs(bids) do
+        rows[key]={row.sender:lower(),row.char:lower(),row.tag,row.amount,row.channel,
+            row.tier,row.group,row.score,row.cost,row.currency,
+            checkAttendance and row.attendance or 0,row.verified}
+    end
+    return rows
+end
+
 function E.record(s,id)
     local l=s.lots[id]
     if not l then return nil,"Unknown lot" end
-    local rows={}
-    for key,row in pairs(l.bids) do
-        rows[key]={row.sender:lower(),row.char:lower(),row.tag,row.amount,row.channel,
-            row.tier,row.group,row.score,row.cost,row.currency,row.attendance}
-    end
     local winner=E.winner(s,id)
     -- A delayed approval from a previous close must not match a reopened lot.
-    return canonical({l.id,l.round,l.item,l.rules,rows,l.passed,
-        winner and winner.char:lower() or "",E.price(s,id)})
+    return canonical({l.id,l.round,l.item,l.rules,comparable(l,l.bids),l.passed,comparable(l,l.excluded),
+        winner and winner.sender:lower() or "",E.price(s,id)})
 end
 
 function E.approve(s,id,officer,record)
@@ -726,7 +739,8 @@ function E.approve(s,id,officer,record)
     if not l.rules.dual or (name~=l.rules.lead:lower() and name~=l.rules.second:lower()) then
         return nil,"Not a designated officer"
     end
-    if not E.winner(s,id) then return nil,"No confirmed winner" end
+    local err=reviewError(s,id)
+    if err then return nil,err end
     if record~=E.record(s,id) then
         l.approvals,l.approvedRecord={},nil
         return nil,"Officer records differ"
@@ -752,34 +766,27 @@ function E.award(s,id,now)
     local l=s.lots[id]
     if not l or l.status~="review" then return nil,"Review this lot before awarding" end
     if not validTime(now) or now<l.closed then return nil,"Invalid time" end
+    local err=reviewError(s,id)
+    if err then return nil,err end
     local winner=E.winner(s,id)
-    if not winner then return nil,next(l.bids) and "Resolve the tie" or "No eligible bids" end
     local r=l.rules
     if r.dual and not (l.approvals[r.lead:lower()] and l.approvals[r.second:lower()]
         and l.approvedRecord==E.record(s,id)) then
         return nil,"Both officers must approve matching records"
     end
-    local key=winner.owner:lower()
-    local p=s.players[key]
+    local p=E.player(s,winner.char)
     local cost=E.price(s,id)
-    if r.winLimit>0 and wins(s,key)>=r.winLimit then return nil,"Win limit reached" end
+    if r.winLimit>0 and wins(s,winner.sender:lower())>=r.winLimit then return nil,"Win limit reached" end
     if p then
-        if winner.currency=="DKP" then
-            if E.available(s,p.owner,id)<cost then return nil,"Insufficient DKP" end
-            p.balance=p.balance-cost
-        elseif winner.currency=="GP" then
-            if p.gp+cost>maxPoints then return nil,"Gear points would exceed limit" end
-            p.gp=p.gp+cost
-        elseif r.method=="priority" then
+        if r.method=="priority" then
             p.priority=0
         elseif r.method=="suicide" then
             rotate(s,p)
         elseif r.method=="reserve" then
             p.reserve=false
         end
-        p.wins=p.wins+1
     end
-    local award={id=id,item=l.item,winner=winner.char,owner=winner.owner,tag=winner.tag,
+    local award={id=id,item=l.item,winner=winner.char,sender=winner.sender,tag=winner.tag,
         amount=winner.amount,cost=cost,currency=winner.currency,method=(l.initialRules or r).method,
         time=now,night=s.night or 1,phase=l.phase}
     l.status,l.approvedRecord="awarded",nil

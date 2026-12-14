@@ -64,6 +64,10 @@ local function command(verb,...)
     verb=(verb or ''):lower()
     if verb=='' then s.visible=not s.visible; return end
     s.visible=true
+    if verb=='tour' then panel:startTour(); return end
+    if panel.tour and (pages[verb] or verb=='view' or verb=='desk' or verb=='board' or verb=='mini') then
+        panel:leaveTour()
+    end
     if verb=='hide' then s.visible=false
     elseif verb=='view' then s:view((... or ''):lower())
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
@@ -72,7 +76,7 @@ local function command(verb,...)
         if verb=='new' then panel:prepare(plain(table.concat({...},' '))) end
         if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)) end
     elseif verb=='save' then s.dirty=true;save()
-    else s.message='Use /bidwatch desk, board, mini, new, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
+    else s.message='Use /bidwatch tour, desk, board, mini, new, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
 
 mq.bind('/bidwatch',command)

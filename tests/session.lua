@@ -1,6 +1,28 @@
 package.path = "addon/?.lua;" .. package.path
 local S, E, P = require("session"), require("engine"), require("profile")
 
+-- A fresh character can run an auction locally without joining extra
+-- channels or sending automatic chat. Save the tour separately per character.
+do
+    local s = S.new("Rell", 0)
+    assert(s.p.simple and not s.p.tourDone and s.p.outChannel == "raid" and not s.p.announce)
+    assert(s.draft.method == "open" and s.draft.channels.raid and s.draft.quiet == 0)
+    assert(not S.new("Rell", 1, P.clone(s:save())).p.tourDone)
+    s.p.tourDone = true
+    s = S.new("Rell", 5, P.clone(s:save()))
+    assert(s.p.simple and s.p.tourDone and not S.new("Mira", 5).p.tourDone)
+    local l = assert(s:open("Moonstone"))
+    assert(not s:drain() and not s:line("Mira tells you, '!bid 1 25'"))
+    assert(s:line("Mira tells the raid,  '!bid 1 25'"))
+    assert(s:line("Lyra tells the raid,  '!bid 1 50 MT'"))
+    assert(s:line("Lyra tells the raid,  '!pass 1'"))
+    s:tick(60)
+    assert(l.status == "live" and not s:drain())
+    s:tick(65)
+    assert(l.status == "review" and not s:drain())
+    assert(s:act("award", 1) and s.db.ledger[1].cost == 25 and not s:drain())
+end
+
 -- Use separate state, clocks and local channel slots. The transport
 -- below only turns outgoing slash commands into the other client's chat.
 local lead, witness = S.new("Rell", 100), S.new("Nara", 250)

@@ -13,7 +13,7 @@ function S.new(name,now,saved)
     local self=setmetatable({
         name=name, now=now, page='Live', visible=true, viewCache={}, draft={}, queue={},
         audit={}, notices={}, parts={}, compare={}, orders={}, favorites={}, night=1, profiles={},
-        incoming={}, invitations={}, outgoing={}, inbox={}, invites={}, nextDrop=1, p=P.preferences(), db=E.new(), message='', dirty=false
+        incoming={}, invitations={}, outgoing={}, inbox={}, invites={}, nextDrop=1, p=P.preferences(saved~=nil), db=E.new(), message='', dirty=false
     }, S)
     if saved then
         if saved.version==1 then

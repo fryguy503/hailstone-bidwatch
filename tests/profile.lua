@@ -4,7 +4,7 @@ local function upgrade()
     local r=E.defaults()
     r.trio,r.registered=true,true
     local p=P.preferences()
-    p.view,p.announce='board',true
+    p.view,p.announce,p.tourDone,p.simple,p.outChannel='board',true,nil,false,'tell'
     local old={version=1,db={rules=r,players={mira={mains={'Mira','Kestrel','Thorne'},balance=160}},
         ledger={{id=3,item='Boots',owner='Mira',winner='Kestrel',cost=80,method='second'}},
         nextId=6,lots={{id=5,status='live',bids={mira={hold=75}}}}},p=p,night=2,profiles={raid=r}}
@@ -15,11 +15,41 @@ local function upgrade()
     assert(not next(saved.db.players) and not next(saved.db.lots))
     assert(not saved.profiles.raid.trio and not saved.db.rules.registered)
     assert(saved.p.view=='board' and not saved.p.announce)
+    assert(saved.p.tourDone and not saved.p.simple and saved.p.outChannel=='tell')
+    assert(saved.db.rules.method=='second' and saved.profiles.raid.quiet==15)
     assert(old.db.players.mira.balance==160 and old.db.lots[1].bids.mira.hold==75)
     assert(not P.decode('BW1;channels=tell;warnings=30,10,5'))
 end
 
+local function existingProfile()
+    local s=S.new('Rell',0)
+    s.p.tourDone,s.p.simple,s.p.outChannel=nil,false,'guild'
+    assert(s:rules(E.defaults()))
+    assert(s:enqueue('Ring'))
+    local saved=P.clone(s:save())
+    local upgraded=S.new('Rell',10,saved)
+    assert(upgraded.p.tourDone and not upgraded.p.simple and upgraded.p.outChannel=='guild')
+    assert(upgraded.db.rules.method=='second' and upgraded.draft.quiet==15)
+    assert(upgraded:rules(E.simpleRules()))
+    assert(upgraded:dequeue(1,true))
+    local rule=upgraded.db.lots[1].rules
+    assert(rule.method=='second' and rule.channels.tell and rule.quiet==15)
+end
+
 local function policies()
+    -- BW2 is still used by previously issued officer invites. Preserve
+    -- both the omitted fields and the fingerprint of a sealed policy.
+    local old='BW2;channels=tell;warnings=30,10,5'
+    local sealed=assert(P.decode(old))
+    assert(sealed.method=='second' and sealed.quiet==15 and sealed.channels.tell)
+    assert(P.encode(sealed)==old and require('chat').digest(P.encode(sealed))=='48e42d3f')
+    local simple='BW2;channels=raid;method=open;quiet=0;warnings=30,10,5'
+    assert(P.encode(E.simpleRules())==simple)
+    local open=assert(P.decode(simple))
+    assert(open.method=='open' and open.quiet==0 and open.channels.raid)
+    local changes=table.concat(P.diff(open,sealed),' ')
+    assert(changes:find('method  open  ->  second',1,true))
+    assert(changes:find('quiet  0  ->  15',1,true))
     for _,m in ipairs(E.methods) do
         local r=assert(E.validate({method=m,recipient='Rell',warnings={11,4},
             routes={tell={place='zone',raise='tiered',step=2,high=11}},alt='penalty',rejoin=false}))
@@ -70,6 +100,7 @@ end
 
 order()
 upgrade()
+existingProfile()
 policies()
 announcements()
 print('profile: all 19 policy round trips, profile migration and bidder invitations passed')

@@ -15,12 +15,14 @@ function P.keys(t)
     return keys
 end
 
-function P.preferences()
+-- A missing preference in an older save must not change where bids go or
+-- interrupt a returning officer with first-use instructions.
+function P.preferences(existing)
     return {
         view='desk', start='last', theme='Gold', density='Normal', sort='Number',
         hideClosed=true, showSender=false, dkpSite="", showSource=true, showTimers=true, showCounts=true,
-        compactAt=0, boardAt=0, columns=2, alert=10, focusNew=false, simple=false,
-        announce=false, officerChannel='', slots={}, outChannel='tell',
+        compactAt=0, boardAt=0, columns=2, alert=10, focusNew=false, simple=not existing,
+        tourDone=existing or false, announce=false, officerChannel='', slots={}, outChannel=existing and 'tell' or 'raid',
         receiver='', witness='', tag='Main', quickStep=5, label='Raid night',
         format='Discord', detail=false, sessionOnly=true, autoOpen=true,
         confirmBids=false, confirmPass=true, pinnedOnly=false, showIncoming=true, quick=true,
@@ -123,6 +125,11 @@ function P.diff(old,new)
     local function flat(r)
         local out={}
         for k,v in P.encode(r):gmatch(';([^=;]+)=([^;]*)') do out[k]=v end
+        -- Show actual values even when BW2 omits them. The wire baseline
+        -- and a new officer's default bidding method are different.
+        for k,v in pairs(r) do
+            if type(v)~='table' then out[k]=tostring(v) end
+        end
         return out
     end
     local a,b,changes=flat(old),flat(new),{}
@@ -201,7 +208,7 @@ function P.migrate(file)
     end
     local profiles={}
     for name,r in pairs(file.profiles or {}) do profiles[name]=rules(r) end
-    local preferences=P.preferences()
+    local preferences=P.preferences(true)
     for k,v in pairs(file.p or {}) do
         if type(preferences[k])==type(v) then preferences[k]=P.clone(v) end
     end

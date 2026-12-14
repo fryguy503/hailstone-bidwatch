@@ -37,6 +37,8 @@ function E.kind(method)
     return kinds[method]
 end
 
+-- BW2 policies omit fields equal to this baseline. Keep it stable for old
+-- proposals and partial profiles, independently of the new-officer preset.
 function E.defaults()
     return {
         method="second", min=20, step=5, duration=60, quiet=15, hard=0,
@@ -48,6 +50,12 @@ function E.defaults()
         alt="free", cap=75, penalty=20, mainFirst=false,
         tie="review", edits="higher", attendance=0, winLimit=0, percent=10, rollMax=100, recipient="",
     }
+end
+
+function E.simpleRules()
+    local r = E.defaults()
+    r.method, r.channels, r.quiet = "open", {raid=true}, 0
+    return r
 end
 
 local maxPoints = 100000000
@@ -157,7 +165,7 @@ function E.validate(raw)
 end
 
 function E.new()
-    return {rules=E.defaults(), players={}, lots={}, ledger={}, nextId=1, pending={}, night=1}
+    return {rules=E.simpleRules(), players={}, lots={}, ledger={}, nextId=1, pending={}, night=1}
 end
 
 -- Optional per-character information for roll and priority methods. Bidding

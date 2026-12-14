@@ -24,12 +24,37 @@ local function pass(s,id,name,t,ch)
 end
 local function begin(r)
     local s=E.new()
+    -- Fixtures below exercise sealed tells unless they specify other rules.
+    s.rules=E.defaults()
     return s,assert(E.open(s,"Crystal ring",0,r))
 end
 local function settle(s,id,t)
     assert(E.close(s,id,t))
     return assert(E.award(s,id,t))
 end
+
+test("fresh simple auctions use raid chat, a fixed timer and the winning offer",function()
+    local s=E.new()
+    local preset=E.simpleRules()
+    preset.channels.raid,preset.warnings[1]=false,7
+    local l=assert(E.open(s,"Starlight",0))
+    eq(l.rules.method,"open")
+    eq(l.rules.warnings[1],30)
+    eq(l.rules.quiet,0)
+    eq(l.rules.dual,false)
+    eq(E.nextBid(s,1,"raid","Rell"),20)
+    reject(bid(s,1,"Rell",100,0))
+    reject(bid(s,1,"Rell",19,1,{channel="raid"}))
+    assert(bid(s,1,"Rell",25,2,{channel="raid"}))
+    eq(E.nextBid(s,1,"raid","Mira"),30)
+    reject(bid(s,1,"Mira",29,3,{channel="raid"}))
+    assert(bid(s,1,"Mira",45,59,{channel="raid"}))
+    eq(l.deadline,60)
+    E.tick(s,60)
+    eq(l.status,"review")
+    eq(#s.ledger,0)
+    eq(assert(E.award(s,1,60)).cost,45)
+end)
 
 test("rule import rejects malformed data, normalizes and snapshots",function()
     for _,v in ipairs({

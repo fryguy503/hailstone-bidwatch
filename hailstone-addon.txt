@@ -1,0 +1,10 @@
+hailstone-addon 1
+name Bidwatch
+kind script
+version 0.1.0
+author Fryguy
+description Raid loot, DKP auctions, independent officer review and player bids.
+caps read,commands,chat,events,ui
+required_tlos none
+suggested_tlos none
+package any 35130 161e325a8cc1f5e13774c460c65f9a104dc8d88c874f876141fef274a6f53d50 Bidwatch-0.1.0.zip

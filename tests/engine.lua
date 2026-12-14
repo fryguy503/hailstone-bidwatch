@@ -78,6 +78,57 @@ test("rule import rejects malformed data, normalizes and snapshots",function()
     eq(s.nextId,101)
 end)
 
+test("trigger rules are normalized, frozen and compared without changing legacy approval codes",function()
+    local defaults=E.defaults()
+    eq(defaults.bidWord,"bid")
+    eq(defaults.passWord,"pass")
+    for _,word in ipairs({"","!","!!offer","123","5loot","two words","$offer","/offer","bid;","a\tb","a\nb",
+        "abc_","l-o","a"..("z"):rep(16),false,123,{}}) do
+        reject(E.validate({bidWord=word}))
+        reject(E.validate({passWord=word}))
+    end
+    reject(E.validate({bidWord="!offer",passWord="Offer"}))
+    reject(E.validate({passWord="Bid"}))
+    eq(assert(E.validate({bidWord="!"..("a"):rep(16)})).bidWord,("a"):rep(16))
+    local r={bidWord="!OFFER2",passWord="Out"}
+    local s,l=begin(r)
+    r.bidWord,r.passWord="offer","drop"
+    eq(l.rules.bidWord,"offer2")
+    eq(l.rules.passWord,"out")
+    local old,legacy=begin()
+    local code=E.record(old,1)
+    eq(require("chat").digest(code),"86ebeb43")
+    legacy.rules.bidWord,legacy.rules.passWord=nil,nil
+    eq(E.record(old,1),code)
+    assert(E.record(s,1)~=code)
+    local peer=begin({bidWord="offer2",passWord="out"})
+    eq(E.record(s,1),E.record(peer,1))
+    local mismatch=begin({bidWord="offer2",passWord="drop"})
+    assert(E.record(s,1)~=E.record(mismatch,1))
+end)
+
+test("approval distinguishes exact item links and a linked award retains its identity",function()
+    local settings={lead="Rell",second="Nara",dual=true}
+    local a,l=begin(settings)
+    local b,m=begin(settings)
+    for _,s in ipairs({a,b}) do
+        assert(bid(s,1,"Rian",45,1))
+        assert(E.close(s,1,2))
+    end
+    local plain=E.record(a,1)
+    l.itemId,l.link=42,"\x1200002A"..("0"):rep(50)..l.item.."\x12"
+    m.itemId,m.link=43,"\x1200002B"..("0"):rep(50)..m.item.."\x12"
+    assert(E.record(a,1)~=plain)
+    reject(E.approve(a,1,"Rell",E.record(b,1)))
+    m.itemId,m.link=l.itemId,l.link
+    assert(E.approve(a,1,"Rell",E.record(a,1)))
+    assert(E.approve(a,1,"Nara",E.record(b,1)))
+    local row=assert(E.award(a,1,3))
+    eq(row.itemId,42)
+    eq(row.link,l.link)
+    eq(a.ledger[1].link,l.link)
+end)
+
 test("declared tags, a single active offer per sender and no cross-lot limit",function()
     local s,l=begin()
     eq(l.rules.alt,"free")

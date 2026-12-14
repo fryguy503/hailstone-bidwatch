@@ -1,0 +1,41 @@
+-- The Modern and Gamepad packs load separate add-on folders. Keep these
+-- adapters identical. Forward only safe joined names and local numbers.
+local api=hs.UI
+if not (api and api.Supports and api.Supports('chat','ManagerState')
+    and api.plugins and api.plugins.Get and ui.Clock and ui.RedrawIn) then return end
+
+local canInspect=api.Supports('chat','Link')
+local revision,slots,notify
+local nextPulse=0
+ui.window('Bidwatch channel discovery',function()
+    local now=ui.Clock()
+    local rev,state=api.chat.ManagerState(revision or -1)
+    if state and state.channels then
+        -- ChatManagerState uses channel 20 with a zero-based joined index.
+        revision,slots=rev,{}
+        for _,row in ipairs(state.channels) do
+            if row.id==20 and type(row.name)=='string' and #row.name<=24
+                and row.name:match('^[A-Za-z][A-Za-z0-9_%-]*$')
+                and type(row.index)=='number' and row.index%1==0 and row.index>=0 and row.index<10 then
+                slots[row.index+1]=row.name
+            end
+        end
+    elseif not rev or rev~=revision then
+        revision,slots=nil,nil
+    end
+    if state or now>=nextPulse then
+        nextPulse=now+0.5
+        if not notify then
+            local owner=api.plugins.Get('script:bidwatch')
+            notify=owner and owner.joined_channels
+        end
+        if notify then
+            local response=notify(slots,canInspect)
+            if not response then notify=nil
+            elseif canInspect and type(response)=='string' and response:match('^0[^%c]+$') then
+                api.chat.Link(1,27,response)
+            end
+        end
+    end
+    ui.RedrawIn(math.max(0,nextPulse-now))
+end)

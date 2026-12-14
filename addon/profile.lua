@@ -53,8 +53,11 @@ P.channel = channel
 -- balances, the local chat slot, private bids, or a URL. Parsing is data-only.
 function P.encode(r)
     local d, fields = E.defaults(), {'BW2'}
+    local bid,pass=E.words(r)
     for _,k in ipairs(P.keys(d)) do
         local v = r[k]
+        if k=='bidWord' then v=bid or v or d[k] end
+        if k=='passWord' then v=pass or v or d[k] end
         if k=='channels' then
             local a = {}
             for _,name in ipairs(P.keys(v)) do if v[name] then a[#a+1]=name end end
@@ -130,6 +133,7 @@ function P.diff(old,new)
         for k,v in pairs(r) do
             if type(v)~='table' then out[k]=tostring(v) end
         end
+        out.bidWord,out.passWord=E.words(r)
         return out
     end
     local a,b,changes=flat(old),flat(new),{}

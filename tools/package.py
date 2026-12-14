@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 
 
 def main():
@@ -26,7 +26,8 @@ def main():
         subprocess.run([
             sys.executable, str(maker), '--name', 'Bidwatch', '--kind', 'script',
             '--version', VERSION, '--caps', 'read,commands,chat,events,ui',
-            '--author', 'Fryguy', '--required-tlos', 'none', '--suggested-tlos', 'none',
+            '--author', 'Fryguy', '--required-tlos', 'none',
+            '--suggested-tlos', 'Corpse,Me,FindItem,FindItemBank',
             '--description', 'Raid loot, DKP auctions, independent officer review and player bids.',
             '--dir', str(package), '--out', str(OUT)
         ], check=True)
@@ -35,10 +36,11 @@ def main():
         if sha256(file.read_bytes()).hexdigest() not in manifest.read_text(encoding='utf-8').lower():
             raise SystemExit('Package checksum mismatch')
         with ZipFile(file) as archive:
-            if archive.testzip() or set(archive.namelist()) != {p.name for p in package.iterdir()}:
+            sources = {p.relative_to(package).as_posix(): p for p in package.rglob('*') if p.is_file()}
+            if archive.testzip() or set(archive.namelist()) != set(sources):
                 raise SystemExit('Unexpected archive contents')
-            for p in package.iterdir():
-                if archive.read(p.name) != p.read_bytes():
+            for name, p in sources.items():
+                if archive.read(name) != p.read_bytes():
                     raise SystemExit('Package differs from source')
         shutil.copy2(manifest, ROOT / 'hailstone-addon.txt')
         kit = OUT / f'Bidwatch-{VERSION}-local-kit.zip'

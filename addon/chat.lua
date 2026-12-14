@@ -1,6 +1,7 @@
 -- Formatted mq.event lines can be relayed or produced locally. They are
 -- observations for review, never authorization to apply settings or award.
 local C = {}
+C.words = require("engine").words
 
 local function name(s)
     return type(s) == "string" and #s <= 63 and s:match("^[A-Za-z]+$") and s:lower() ~= "you"
@@ -109,13 +110,15 @@ local function tag(s)
     return type(s) == "string" and tags[s:lower()] or nil
 end
 
-function C.compose(id, amount, designation, char)
+function C.compose(id, amount, designation, char, rules)
     id = integer(id, 1, 999999999)
     if not id then return nil, "Invalid lot number" end
-    if amount == nil then return "!pass " .. id end
+    local bid, pass, why = C.words(rules)
+    if not bid then return nil, why end
+    if amount == nil then return "!" .. pass .. " " .. id end
     amount = integer(amount, 1, 100000000)
     if not amount then return nil, "Enter a positive whole bid" end
-    local text = "!bid " .. id .. " " .. amount
+    local text = "!" .. bid .. " " .. id .. " " .. amount
     if designation ~= nil and designation ~= "" then
         local t = tag(designation)
         if not t then return nil, "Choose MT, Main or Alt" end
@@ -128,12 +131,30 @@ function C.compose(id, amount, designation, char)
     return text
 end
 
-function C.command(text)
+local function commandStart(text)
     if not plain(text, 160) then return end
-    local verb, args = text:match("^ *!?([A-Za-z]+) +(.+)$")
+    local verb, args = text:match("^ *!?([A-Za-z][A-Za-z0-9]*) +(.+)$")
+    if verb and #verb <= 16 then return verb:lower(), args end
+end
+
+local function lotId(word)
+    return integer((word:gsub("^#", "")), 1, 999999999)
+end
+
+-- Resolve a possible lot before checking its own frozen trigger pair. Never
+-- accept a bid or withdrawal until C.command has checked the entire message.
+function C.commandLot(text)
+    local _, args = commandStart(text)
+    if not args then return end
+    local first, second = args:match("^([^ ]+) *([^ ]*)")
+    if first then return lotId(tag(first) and second or first) end
+end
+
+function C.command(text, rules)
+    local verb, args = commandStart(text)
     if not verb then return end
-    verb = verb:lower()
-    if verb ~= "bid" and verb ~= "pass" then return end
+    local bidWord, passWord = C.words(rules)
+    if verb ~= bidWord and verb ~= passWord then return end
     local words = {}
     for word in args:gmatch("[^ ]+") do
         if #words >= 5 then return end
@@ -141,7 +162,7 @@ function C.command(text)
     end
     -- Recipient is an explicit suffix. The tag can precede or follow the
     -- amount, or come first. Reject unknown or duplicate tags.
-    local pass, char, designation = verb == "pass"
+    local pass, char, designation = verb == passWord
     if not pass and #words >= 2 and words[#words - 1]:lower() == "for" then
         char = table.remove(words)
         table.remove(words)
@@ -158,7 +179,7 @@ function C.command(text)
         end
     end
     if #words ~= (pass and 1 or 2) then return end
-    local id = integer((words[1]:gsub("^#", "")), 1, 999999999)
+    local id = lotId(words[1])
     local amount = integer(words[2], 1, 100000000)
     if not id or (not pass and not amount) then return end
     return {id = id, amount = amount, tag = designation, char = char, pass = pass}

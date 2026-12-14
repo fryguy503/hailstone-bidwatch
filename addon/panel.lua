@@ -82,10 +82,10 @@ local function names(s)
     for v in s:gmatch('[^,%s]+') do a[#a+1]=v end
     return a
 end
-local function channels(p,public)
+local function channels(s,public)
     local a={}
     for _,v in ipairs(common) do if not public or v~='tell' then a[#a+1]=v end end
-    for _,v in ipairs(P.keys(p.slots)) do if v~=p.officerChannel then a[#a+1]=v end end
+    for _,v in ipairs(P.keys(s:slots())) do if v~=s.p.officerChannel then a[#a+1]=v end end
     return a
 end
 local function remaining(l,s)
@@ -97,7 +97,7 @@ function UI.new(s,host)
     return setmetatable({s=s,host=host,item='',lotId=0,number=1,amount=20,char='',sender='',
         area='Bidding',route='tell',channel='tell',slot=1,room='',officer=true,search='',label='',
         stats={name='',ep=0,gp=1,attendance=100,bonus=0,priority=0,reserve=false},
-        inboxFilter='unrolled',sourceFilter='All',manual={},site=s.p.dkpSite,
+        resultChannel=s.db.rules.output, inboxFilter='unrolled',sourceFilter='All',manual={},site=s.p.dkpSite,
         tour=not s.p.tourDone and Practice.new() or nil,
         extension=15,warnings=table.concat(s.draft.warnings,','),tag='Main',history=1,need=false,
         limit=20,filter='',tab='Standings'},UI)
@@ -191,24 +191,47 @@ end
 function UI:officers()
     local s,r,p=self.s,self.s.draft,self.s.p
     self:heading('My chat channels')
-    text('Join the channel in game first. Verify its number before using it. Channel numbers are local.')
-    field(self,'room','Channel name')
-    num(self,'slot','Local slot (1-10)')
-    check(self,'officer','Use for officer communication')
-    if btn('Save mapping') then s:channel(self.room,self.slot,self.officer) end
-    for _,name in ipairs(P.keys(p.slots)) do
-        text('/'..p.slots[name]..'   '..name..(p.officerChannel==name and '   (officers)' or ''))
-        I.SameLine()
-        if btn('Forget##'..name) then
-            p.slots[name]=nil
-            if p.officerChannel==name then p.officerChannel='';s.parts={};s.proposal=nil;s.invites={} end
-            s.queue={};s.dirty=true
+    local slots,status=s:slots()
+    if status=='live' then
+        text('Joined channels update automatically. Choose one private channel for officer communication.')
+        if not next(slots) then note('No named channels joined. Join one in the game first.') end
+    elseif status=='manual' then
+        text('Manual mapping. Check the local slot after joining or leaving a channel.')
+        field(self,'room','Channel name')
+        num(self,'slot','Local slot (1-10)')
+        check(self,'officer','Use for officer communication')
+        if btn('Save mapping') then s:channel(self.room,self.slot,self.officer) end
+    else
+        text(status=='waiting' and 'Reading joined channels...' or 'Joined channels unavailable. Named chat paused.')
+    end
+    if p.officerChannel~='' and not slots[p.officerChannel] then
+        text('Officer channel offline   /   '..p.officerChannel)
+    end
+    for _,name in ipairs(P.keys(slots)) do
+        I.PushID(name)
+        text('/'..slots[name]..'   '..name..(p.officerChannel==name and '   (officers)' or ''))
+        if name~=p.officerChannel and btn('Use for officers',true) then s:channel(name,slots[name],true) end
+        if status=='manual' and btn('Forget',true) then
+            if #s.queue>0 then s.message='Wait for queued messages or clear the outgoing queue.'
+            else
+                p.slots[name]=nil
+                if p.officerChannel==name then p.officerChannel='';s:clearSync() end
+                s.dirty=true
+            end
         end
+        I.PopID()
+    end
+    if p.officerChannel~='' and status~='manual' and btn('Clear officer channel') then
+        if #s.queue>0 then s.message='Wait for queued messages or clear the outgoing queue.'
+        else p.officerChannel='';s:clearSync();s.dirty=true end
     end
     I.Separator()
     if check(p,'autoCollect','Collect item links in Unrolled') then s.dirty=true end
     if check(p,'pairOnly','Only collect links from the named officers') then s.dirty=true end
     self:heading('Officer pair')
+    if s.db.rules.lead~='' and s.db.rules.second~='' then
+        note('Saved pair   /   '..s.db.rules.lead..' + '..s.db.rules.second)
+    end
     if check(r,'dual','Require two independent tell records and approvals') and r.dual then
         r.channels={tell=true}
         if E.kind(r.method)=='public' then r.method='first' end
@@ -218,8 +241,18 @@ function UI:officers()
     field(r,'second','Second officer')
     text('Each bidder sends to both officers. The underlying tells remain readable. Verify the sender and records privately.')
     if btn('Save pair & draft rules') then s:rules(r) end
-    if btn('Propose saved rules') then s:sync('rules') end
+    if btn('Check sync') then s:sync('check') end
+    if btn('Propose saved rules',true) then s:sync('rules') end
     I.SameLine(); note('Policy '..C.digest(P.encode(s.db.rules)))
+    if s.ping then
+        text(s.ping.untilTime>s.now and 'Waiting for the other officer to reply.' or 'No reply. Check the channel and try again.')
+    elseif s.checked and s.checked.untilTime>s.now then
+        text(s.checked.from..'   /   '..(s.checked.match and 'Saved rules match' or 'Saved rules differ')..'   /   '..s.checked.code)
+    end
+    if s.reply and s.reply.untilTime>s.now then
+        text('Check from '..s.reply.from..'   /   '..(s.reply.match and 'Saved rules match' or 'Saved rules differ'))
+        if btn('Reply with status') then s:sync('reply') end
+    end
     if s.proposal then
         self:heading('Proposal from '..s.proposal.from)
         for _,change in ipairs(s.proposal.diff) do text(change) end
@@ -231,6 +264,8 @@ function UI:officers()
         local v=s.invites[id]
         I.PushID(id)
         text(v.from..' wants a second monitor for #'..v.id..' '..v.item)
+        self:showLink(v.link)
+        if v.code~=C.digest(P.encode(s.db.rules)) then text('Different defaults. Sync rules before accepting.') end
         for _,change in ipairs(P.diff(s.db.rules,v.rules)) do text('Lot only   '..change) end
         if btn('Start independent record') then s:accept('lot',id) end
         if btn('Dismiss',true) then s.invites[id]=nil end
@@ -278,10 +313,18 @@ function UI:ledger()
             if hit then s.reportId=a.id;selected=a end
         end
     end
+    if selected then self:showLink(selected.link) end
     if selected and not selected.picked and btn('Mark picked up') then selected.picked=true; s.dirty=true end
     local report,n=P.report(s.db,p,s.reportId,s.night)
     if n==0 then text('Confirm an award to add it to the ledger.'); return end
     I.Separator()
+    if I.CollapsingHeader('Post awards in game') then
+        choose(self,'resultChannel','Results channel',channels(s,true))
+        local target=self.resultChannel
+        text('Public awards only. Sends one line per item, including its link when available.')
+        local label='Post '..n..(n==1 and ' award to ' or ' awards to ')..target
+        if self:confirm('post/'..target..'/'..C.digest(report),label) then s:postResults(target,s.reportId) end
+    end
     if btn('Copy report') then
         local ok=pcall(I.SetClipboardText,report)
         s.message=ok and 'Copied.' or 'Clipboard access restricted. Select the report and use Ctrl+A, Ctrl+C.'
@@ -380,12 +423,87 @@ local function simpleChannel(r)
     return r.output
 end
 
-function UI:prepare(item,dropKey)
-    self.item,self.dropKey,self.lotId=item or '',dropKey,0
+function UI:setItem(item,dropKey,link)
+    local s=self.s
+    self.matches,self.lookupAt,self.lookupError=nil,nil,nil
+    self.item,self.dropKey,self.link=item or '',dropKey,link
+    if dropKey then
+        local d=s:sourceDrop(dropKey)
+        self.link=d and d.link
+    elseif self.item:find('%c') then
+        local ref=s.items and s.items:read(self.item)
+        if ref then self.item,self.link=ref.name,ref.link
+        else self.item=''; self.lookupError='Paste a single intact item link or type its name.' end
+    end
+    if not self.link and not self.dropKey then self.lookupAt=s.now+0.15 end
+end
+
+-- TLO reads belong in the yielding script loop, outside the draw callback.
+-- Search once typing settles and refresh empty queries for a newly opened corpse.
+function UI:pollItems()
+    local s=self.s
+    if not s.items or self.tour or not s.visible or s.page~='New lot' or self.link or self.dropKey then return end
+    if self.lookupAt and s.now<self.lookupAt then return end
+    if not self.lookupAt and self.foundIn==s.nextDrop and (self.item~='' or s.now<self.refreshAt) then return end
+    local query,seq=self.item,s.nextDrop
+    local found=s.items:search(query,s.inbox,6)
+    if self.item==query and not self.link and not self.dropKey then
+        self.matches,self.foundIn,self.refreshAt,self.lookupAt=found,seq,s.now+2,nil
+    end
+end
+
+function UI:itemPicker()
+    local s=self.s
+    if self.link or self.dropKey then
+        self:heading(self.item)
+        self:showLink(self.link)
+        if btn('Change item',self.link~=nil) then self:setItem('') end
+        if self.dropKey and btn('Back to Unrolled') then s.page='Unrolled'; return false end
+    else
+        if field(self,'item','Item name',204) then self:setItem(self.item) end
+        if self.lookupError then text(self.lookupError) end
+        if not self.link then
+            text('Search loot, inventory or bank by name or #ID. Select a match to include its link.')
+            if self.matches then
+                for i,row in ipairs(self.matches) do
+                    I.PushID(i)
+                    local selected=btn('Use '..short(row.name,22))
+                    I.SameLine()
+                    self:showLink(row.link)
+                    if I.GetContentRegionAvail()>500 then I.SameLine() end
+                    text(row.source..'   /   #'..row.id..(row.key and '   /   drop '..row.key or ''))
+                    I.PopID()
+                    if selected then self:setItem(row.name,row.key,row.link); break end
+                end
+                if not self.link and self.item~='' then text('Name only until you select a link.') end
+                if btn('Refresh items') then self.lookupAt=0 end
+            end
+        end
+    end
+    return true
+end
+
+function UI:prepare(item,dropKey,link)
+    self:setItem(item,dropKey,link)
+    self.lotId=0
     self.plan=P.clone(self.s.db.rules)
     self.advanced=not (self.s.p.simple and simpleChannel(self.plan))
     self.sourceFilter='All'
     self.s.page='New lot'
+end
+
+function UI:showLink(link)
+    if not link or not self.s.items then return end
+    local s=self.s
+    local inspect=s.watch and s.watch.canInspect and select(2,s:slots())=='live'
+    if btn(inspect and 'Inspect' or 'Show link') then
+        if inspect and s.watch:inspect(s.items,link) then
+            s.message='Requested item display.'
+        else
+            local ok,why=s.items:show(link)
+            s.message=ok and 'Click the item link in your local chat to inspect it.' or why
+        end
+    end
 end
 
 function UI:unrolled()
@@ -403,6 +521,7 @@ function UI:unrolled()
             I.PushID(d.key)
             I.Separator()
             self:heading(d.item)
+            self:showLink(d.link)
             text(('#%d   /   %s in %s   /   %s'):format(d.itemId,d.sender,d.channel,d.status))
             if d.status=='unrolled' then
                 if btn('Bid setup') then self:prepare(d.item,d.key) end
@@ -442,15 +561,19 @@ function UI:advancedLot(r)
         text('Private tells')
     else
         self:heading('Accept bids from')
-        for _,name in ipairs(channels(s.p)) do check(r.channels,name,name) end
+        for _,name in ipairs(channels(s)) do check(r.channels,name,name) end
     end
-    choose(r,'output','Announce in',channels(s.p,true))
+    choose(r,'output','Announce in',channels(s,true))
     num(r,'min','Minimum / cost')
     if r.method=='open' then num(r,'step',r.raise=='percent' and 'Increase (%)' or 'Minimum raise') end
     num(r,'duration','Opening time (s)')
     num(r,'quiet','Quiet period (0 = fixed)')
     if r.method=='hardreserve' then field(r,'recipient','Reserved character') end
     if E.kind(r.method)=='roll' or r.method=='dkproll' then num(r,'rollMax','Roll ceiling') end
+    if I.CollapsingHeader('Trigger words for this lot') then
+        field(r,'bidWord','Bid word',132)
+        field(r,'passWord','Pass word',132)
+    end
     text('Bids in '..sources(r)..'   /   Calls in '..r.output..(s.p.announce and '' or ' (sending off)'))
     note('Channel overrides still apply. Settings here affect this lot only.')
 end
@@ -460,10 +583,7 @@ function UI:openLot()
     if not self.plan then self:prepare(self.item) end
     local r=self.plan
     self:heading(self.advanced and 'New lot' or 'Simple bidding')
-    if self.dropKey then
-        text(self.item)
-        if btn('Back to Unrolled') then s.page='Unrolled'; self.dropKey=nil; self.plan=nil; self.item=''; return end
-    else field(self,'item','Item name',204) end
+    if not self:itemPicker() then return end
     if self.advanced then
         self:advancedLot(r)
         local compatible=simpleChannel(r) and self.lotId==0
@@ -472,26 +592,28 @@ function UI:openLot()
             self.advanced=false
             return
         end
-        if btn('Use defaults',true) then self:prepare(self.item,self.dropKey); return end
+        if btn('Use defaults',true) then self:prepare(self.item,self.dropKey,self.link); return end
     else
-        if choose(r,'output','Bid channel',channels(s.p,true),nil,150) then
+        if choose(r,'output','Bid channel',channels(s,true),nil,150) then
             r.channels={[r.output]=true}
         end
         num(r,'min','Minimum (DKP)')
         num(r,'step','Minimum raise (DKP)')
         num(r,'duration','Time (seconds)')
         text('Open DKP   /   The highest valid bidder pays their bid.')
+        local bid,pass=C.words(r)
+        if bid and (bid~='bid' or pass~='pass') then text('Triggers   !'..bid..'   /   !'..pass) end
         if s.p.announce then text('Automatic calls in '..r.output)
-        else text('Automatic chat is off. Call for bids manually.') end
+        else text('Automatic chat is off. Announce the item from Live when ready.') end
         if btn('Advanced options') then self.advanced=true; return end
     end
     I.Separator()
     local started
     if btn('Open bidding') then
-        started=s:open(self.host.plain(self.item),self.lotId~=0 and self.lotId or nil,r,self.dropKey)
+        started=s:open(self.item,self.lotId~=0 and self.lotId or nil,r,self.dropKey,self.link)
     end
-    if btn('Queue',true) then started=s:enqueue(self.host.plain(self.item),r,self.dropKey) end
-    if started then self.item=''; self.lotId=0; self.plan=nil; self.dropKey=nil; self.sourceFilter='All' end
+    if btn('Queue',true) then started=s:enqueue(self.item,r,self.dropKey,self.link) end
+    if started then self:setItem(''); self.lotId=0; self.plan=nil; self.sourceFilter='All' end
     if started or #s.orders==0 then return end
     I.Separator()
     self:heading('Queue   /   '..#s.orders)
@@ -500,6 +622,7 @@ function UI:openLot()
         local item,rule
         if type(q)=='string' then item,rule=q,s.db.rules else item,rule=q.item,q.rules end
         text(item..'   /   '..sources(rule)..'   /   '..rule.output..' calls')
+        if type(q)=='table' then self:showLink(q.link) end
         local done=false
         if btn('Start') then done=s:dequeue(i,true); self.sourceFilter='All' end
         if btn('Remove',true) then done=s:dequeue(i,false) end
@@ -580,21 +703,34 @@ function UI:detail(l,compact)
     self:heading('#'..id..'   '..remaining(l,s))
     text('Bids   '..sources(r)..'   /   Calls   '..r.output)
     text(l.item)
+    self:showLink(l.link)
     if s.p.simple and simpleChannel(r) then
         if l.status=='live' then
             local leader=s.ranked[id][1]
             local nextAmount=leader and leader.amount+r.step or r.min
-            text(('Next bid   %d DKP   /   !bid %d %d   /   !pass %d'):format(nextAmount,id,nextAmount,id))
+            local bid,pass=C.words(r)
+            text(('Next bid   %d DKP   /   !%s %d %d   /   !%s %d'):format(nextAmount,bid,id,nextAmount,pass,id))
             if not s.p.announce then note('Automatic chat off') end
         end
     elseif not compact then
+        local bid,pass=C.words(r)
+        text('Bid   !'..bid..' '..id..' <amount>'..(r.canPass and '   /   !'..pass..' '..id or ''))
         text(methods[r.method]..'   /   minimum '..r.min..'   /   '..(r.quiet==0 and 'Fixed' or 'Rolling'))
         if s.p.showRules then note('MT and Alt require review   /   Alt policy   '..r.alt) end
     end
     if not compact and (not s.p.simple or I.CollapsingHeader('Lot tools')) then
         if btn(s.favorites[id] and 'Unpin' or 'Pin') then s.favorites[id]=not s.favorites[id] or nil; s:refresh() end
         if btn('Intake',true) then s.page='Intake' end
-        if r.dual and l.status=='live' and btn('Invite monitor',true) then s:sync('lot',id) end
+    end
+    if r.dual and l.status=='live' then
+        if s.name:lower()==r.lead:lower() then
+            if btn('Invite monitor') then s:sync('lot',id) end
+            if s.ready[id] then text(s.ready[id]..' confirmed this item and its rules.')
+            else text('Waiting for '..r.second..' to confirm this lot.') end
+        elseif btn('Send ready') then s:sync('ready',id) end
+    end
+    if l.status=='live' and (not r.dual or s.name:lower()==r.lead:lower()) then
+        if self:confirm('call'..id..'/'..l.round,'Announce in '..r.output) then s:call(id) end
     end
     self:standings(l,compact and l.status=='live')
     I.Separator()
@@ -602,7 +738,7 @@ function UI:detail(l,compact)
         if btn('+'..self.extension..'s') then s:act('extend',id,self.extension) end
         if btn('Close & review',true) then s:act('close',id) end
         if btn('Bid',true) then
-            self.number=id
+            self.number,self.invitation=id,nil
             if simpleChannel(r) then
                 local leader=s.ranked[id][1]
                 self.amount=leader and leader.amount+r.step or r.min
@@ -640,7 +776,9 @@ function UI:detail(l,compact)
             if winner then
                 self:heading(('Award   %s   /   %d %s'):format(winner.char,E.price(s.db,id),winner.currency))
                 if r.dual then self:compare(l) end
-                if self:confirm('award'..id..'/'..tostring(l.revision),'Award') then s:act('award',id) end
+                if not r.dual or (l.approvals[r.lead:lower()] and l.approvals[r.second:lower()]) then
+                    if self:confirm('award'..id..'/'..tostring(l.revision),'Award') then s:act('award',id) end
+                end
             end
         end
         if r.method=='dkproll' and not next(l.bids) and btn('Start free roll') then s:act('rolloff',id) end
@@ -728,15 +866,16 @@ function UI:bid()
         note('Incoming  /  Verify the sender and recipients before bidding.')
         for i,v in ipairs(s.invitations) do
             if btn('Fill##invite'..i) then
-                self.number,self.amount=v.id,v.amount
+                self.number,self.amount,self.invitation=v.id,v.amount,v
                 p.outChannel,p.receiver,p.witness=v.channel,v.first,v.second
                 s.dirty=true
             end
             I.SameLine(); text('#'..v.id..' '..v.item..'   /   '..v.name..'   /   '..v.channel)
+            I.PushID(i); self:showLink(v.link); I.PopID()
         end
     end
-    num(self,'number','Announced lot number')
-    if choose(p,'outChannel','Bid channel',channels(p)) then s.dirty=true end
+    if num(self,'number','Announced lot number') then self.invitation=nil end
+    if choose(p,'outChannel','Bid channel',channels(s)) then s.dirty=true; self.invitation=nil end
     if p.outChannel=='tell' then
         if field(p,'receiver','Lead officer') then s.dirty=true end
         if field(p,'witness','Second officer (optional)') then s.dirty=true end
@@ -751,24 +890,25 @@ function UI:bid()
     end
     text('Check your DKP on the guild site. Officers verify MT and Alt declarations.')
     if p.dkpSite~='' then I.InputText('##site',p.dkpSite,ImGuiInputTextFlags.ReadOnly) end
-    local command,err=C.compose(self.number,self.amount,p.tag,self.char)
+    local policy=s:bidRules(self.number,self.invitation)
+    local command,err=C.compose(self.number,self.amount,p.tag,self.char,policy)
     local dest=p.outChannel=='tell' and p.witness~='' and {p.receiver,p.witness} or {p.receiver}
     I.Separator()
     if command then
         for _,who in ipairs(dest) do
-            local line,why=C.send(p.outChannel,command,who,p.slots[p.outChannel])
+            local line,why=C.send(p.outChannel,command,who,s:slots()[p.outChannel])
             text(line or why)
         end
     else text(err) end
     local label=#dest==2 and 'Bid to both' or 'Send bid'
     local key=table.concat({command or '',p.outChannel,p.receiver,p.witness},' ')
     if (p.confirmBids and self:confirm(key,label)) or (not p.confirmBids and btn(label)) then
-        if command then s:submit(self.number,self.amount,p.tag,self.char,p.outChannel,p.receiver,p.witness)
+        if command then s:submit(self.number,self.amount,p.tag,self.char,p.outChannel,p.receiver,p.witness,self.invitation)
         else s.message=err end
     end
     if (p.confirmPass and self:confirm('pass'..self.number..key,'Pass',true)) or
         (not p.confirmPass and btn('Pass',true)) then
-        s:submit(self.number,nil,nil,nil,p.outChannel,p.receiver,p.witness)
+        s:submit(self.number,nil,nil,nil,p.outChannel,p.receiver,p.witness,self.invitation)
     end
     if next(s.outgoing) then self:heading('Sent this session   /   Check receipts in chat') end
     for _,id in ipairs(P.keys(s.outgoing)) do
@@ -831,7 +971,7 @@ end
 function UI:rules()
     local s,r=self.s,self.s.draft
     self:heading('Defaults for new auctions')
-    choose(self,'area','##section',{'Bidding','Channels','Timers','Eligibility','Passing','Profiles'})
+    choose(self,'area','##section',{'Bidding','Triggers','Channels','Timers','Eligibility','Passing','Profiles'})
     I.SameLine()
     if btn('Save rules') then
         if s:rules(r) then self.warnings=table.concat(s.draft.warnings,',') end
@@ -856,9 +996,21 @@ function UI:rules()
         if r.method=='hardreserve' then field(r,'recipient','Reserved character') end
         choose(r,'edits','Revisions',{'higher','first','latest'})
         choose(r,'tie','Tie resolution',{'review','earliest','attendance'})
+    elseif self.area=='Triggers' then
+        self:heading('Bid and pass words')
+        text('Use up to 16 letters or digits, starting with a letter. Players can omit the ! and use either case.')
+        r.bidWord,r.passWord=r.bidWord or 'bid',r.passWord or 'pass'
+        field(r,'bidWord','Bid word',132)
+        field(r,'passWord','Pass word',132)
+        local bid,pass,why=C.words(r)
+        if bid then
+            text('Examples    !'..bid..' 1 50 MT   /   !'..pass..' 1')
+            text('Save rules for new auctions. Propose saved rules in Officers to share the words.')
+        else text(why) end
+        if btn('Restore bid and pass') then r.bidWord,r.passWord='bid','pass' end
     elseif self.area=='Channels' then
         text('Enable sources. Private or dual-officer bidding requires tells.')
-        local list=channels(s.p)
+        local list=channels(s)
         for _,name in ipairs(list) do check(r.channels,name,name) end
         I.Separator()
         self:heading('Channel overrides')
@@ -888,7 +1040,7 @@ function UI:rules()
         check(r,'repeatWarnings','Repeat warnings after extensions')
         check(r,'announceExtension','Call extra time')
         check(r,'announceClose','Call close')
-        choose(r,'output','Announcement channel',channels(s.p,true))
+        choose(r,'output','Announcement channel',channels(s,true))
         if check(s.p,'announce','Send opening, timer and award messages to chat on this character') then s.dirty=true end
         num(self,'extension','Manual extension button (seconds)')
     elseif self.area=='Eligibility' then
@@ -1034,7 +1186,7 @@ function UI:render()
             I.PopID()
         else
             if s.message~='' then text(s.message) end
-            if s.page~='New lot' then self.plan=nil; self.dropKey=nil; self.item='' end
+            if s.page~='New lot' then self.plan=nil; self.dropKey=nil; self.link=nil; self.item=''; self.matches=nil end
             I.PushID(s.page)
             draw[s.page](self,view,width)
             I.PopID()

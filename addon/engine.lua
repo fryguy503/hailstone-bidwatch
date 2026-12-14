@@ -37,6 +37,25 @@ function E.kind(method)
     return kinds[method]
 end
 
+local defaultBid,defaultPass="bid","pass"
+local function trigger(value,default)
+    if value==nil then return default end  -- saved before customizable triggers
+    if type(value)~="string" or #value>17 then return end
+    local word=value:match("^!?([A-Za-z][A-Za-z0-9]*)$")
+    if word and #word<=16 then return word:lower() end
+end
+
+function E.words(r)
+    if r==nil then return defaultBid,defaultPass end
+    if type(r)~="table" then return nil,nil,"Invalid trigger settings" end
+    local bid,pass=trigger(r.bidWord,defaultBid),trigger(r.passWord,defaultPass)
+    if not bid or not pass then
+        return nil,nil,"Use 1 to 16 letters or digits starting with a letter. A leading ! is optional."
+    end
+    if bid==pass then return nil,nil,"Choose different words for bidding and passing." end
+    return bid,pass
+end
+
 -- BW2 policies omit fields equal to this baseline. Keep it stable for old
 -- proposals and partial profiles, independently of the new-officer preset.
 function E.defaults()
@@ -45,6 +64,7 @@ function E.defaults()
         warnings={30,10,5}, repeatWarnings=true, announce=true,
         announceExtension=true, announceClose=true, output="raid",
         dual=false, lead="", second="", channels={tell=true}, routes={},
+        bidWord=defaultBid, passWord=defaultPass,
         place="any", distance=150, raise="fixed", multiple=1, threshold=100, high=10,
         canPass=true, rejoin=true, leaderPass=true, cutoff=0,
         alt="free", cap=75, penalty=20, mainFirst=false,
@@ -86,6 +106,7 @@ end
 local function validField(k, value)
     if limits[k] then return integer(value,limits[k][1],limits[k][2]) end
     if options[k] then return options[k][value] end
+    if k=="bidWord" or k=="passWord" then return type(value)=="string" end
     if k=="lead" or k=="second" or k=="recipient" then return value=="" or nameKey(value) end
     if k=="output" then return channel(value) end
     return type(value)=="boolean"
@@ -110,6 +131,9 @@ function E.validate(raw)
             r[k]=v
         elseif type(v)~="table" then return nil,"Invalid table: "..k end
     end
+    local why
+    r.bidWord,r.passWord,why=E.words(r)
+    if why then return nil,why end
     local seen = {}
     if raw.warnings then
         r.warnings={}
@@ -735,9 +759,16 @@ function E.record(s,id)
     local l=s.lots[id]
     if not l then return nil,"Unknown lot" end
     local winner=E.winner(s,id)
+    -- Old records had no trigger fields. Include only customized words so a
+    -- default lot still compares equal to the same lot on an older monitor.
+    local rules={}
+    for k,v in pairs(l.rules) do rules[k]=v end
+    if rules.bidWord==defaultBid then rules.bidWord=nil end
+    if rules.passWord==defaultPass then rules.passWord=nil end
     -- A delayed approval from a previous close must not match a reopened lot.
-    return canonical({l.id,l.round,l.item,l.rules,comparable(l,l.bids),l.passed,comparable(l,l.excluded),
-        winner and winner.sender:lower() or "",E.price(s,id)})
+    -- The exact optional link distinguishes items sharing a display name.
+    return canonical({l.id,l.round,l.item,rules,comparable(l,l.bids),l.passed,comparable(l,l.excluded),
+        winner and winner.sender:lower() or "",E.price(s,id),l.link})
 end
 
 function E.approve(s,id,officer,record)
@@ -794,7 +825,7 @@ function E.award(s,id,now)
             p.reserve=false
         end
     end
-    local award={id=id,item=l.item,winner=winner.char,sender=winner.sender,tag=winner.tag,
+    local award={id=id,item=l.item,itemId=l.itemId,link=l.link,winner=winner.char,sender=winner.sender,tag=winner.tag,
         amount=winner.amount,cost=cost,currency=winner.currency,method=(l.initialRules or r).method,
         time=now,night=s.night or 1,phase=l.phase}
     l.status,l.approvedRecord="awarded",nil

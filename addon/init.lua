@@ -5,6 +5,7 @@ local fs=require('lfs')
 local C=require('chat')
 local S=require('session')
 local UI=require('panel')
+local Items,Channels=require('items'),require('channels')
 
 local function identity()
     local me,realm=hs.player(),hs.server()
@@ -27,7 +28,7 @@ if fs.attributes(source) then
 end
 
 local function now() return mq.gettime()/1000 end
-local s=S.new(name,now(),saved)
+local s=S.new(name,now(),saved,{items=Items.new(mq,hs),watch=Channels.new(hs,now)})
 local function locate(sender)
     local party=hs.raid()
     if party and party.active then
@@ -49,8 +50,7 @@ local function export(text)
     s.message=ok and 'Exported '..path..'-report.lua' or tostring(why)
 end
 
-local function plain(item) return mq.StripTextLinks(item) end
-local panel=UI.new(s,{plain=plain,locate=locate,export=export})
+local panel=UI.new(s,{locate=locate,export=export})
 local function save()
     if not s.dirty then return end
     s.dirty=false
@@ -73,8 +73,8 @@ local function command(verb,...)
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
     elseif pages[verb] then
         s.page=pages[verb]
-        if verb=='new' then panel:prepare(plain(table.concat({...},' '))) end
-        if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)) end
+        if verb=='new' then panel:prepare(table.concat({...},' ')) end
+        if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil end
     elseif verb=='save' then s.dirty=true;save()
     else s.message='Use /bidwatch tour, desk, board, mini, new, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
@@ -97,6 +97,7 @@ while true do
     mq.doevents('BidwatchIncoming')
     t=now()
     s:tick(t)
+    panel:pollItems()
     if t>=sendAt and s.queue[1] then
         local who,realm,inZone=identity()
         if who~=name or realm~=world then save(); break end

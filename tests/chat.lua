@@ -36,6 +36,37 @@ assert(C.command("!bid 6 70 alt").tag == "Alt")
 assert(C.command("!bid 6 70").tag == nil)
 assert(C.command("bid 6 main 70").tag == "Main")
 assert(C.compose(6, nil) == "!pass 6" and C.command("PASS #06").pass)
+do
+    local rules = {bidWord = "!OfFer2", passWord = "Out"}
+    local bid, pass = C.words(rules)
+    assert(bid == "offer2" and pass == "out")
+    assert(C.compose(6, 125, "mt", "Kestrel", rules) == "!offer2 6 125 MT for Kestrel")
+    assert(C.compose(6, nil, nil, nil, rules) == "!out 6")
+    for _, text in ipairs({
+        "!offer2 6 125 MT for Kestrel", " offer2 #006 Mt 125 FOR Kestrel ", " !OFFER2  MT #6   125 for Kestrel",
+    }) do
+        local b = assert(C.command(text, rules))
+        assert(C.commandLot(text) == b.id and b.id == 6 and b.amount == 125 and b.tag == "MT" and b.char == "Kestrel")
+        assert(not C.command(text))
+    end
+    for _, text in ipairs({"!out 6", "OUT #006"}) do
+        local b = assert(C.command(text, rules))
+        assert(C.commandLot(text) == b.id and b.id == 6 and b.pass and not b.amount)
+        assert(not C.command(text))
+    end
+    for _, text in ipairs({"bid 6 60", "!pass 6", "!offer 6 60", "!out 6 60", "!out MT 6",
+        "!offer2 6 60 MT Alt", "!offer2 6 60 for Kestrel ; !out 6"}) do
+        assert(not C.command(text, rules))
+    end
+    for _, text in ipairs({"!!offer2 6 60", "offer2 -4 60", "offer2 3.5 20", "offer2 MT 0 20",
+        "offer2 #1000000000 60", "offer2 abc 4 60", "!out \n6", "out  ", "1out 3", ("a"):rep(17).." 2"}) do
+        assert(not C.commandLot(text))
+    end
+    assert(C.commandLot("!notabid 6 25") == 6 and not C.command("!notabid 6 25", rules))
+    assert(C.command("!bid 6 20", {}) and C.compose(6, nil, nil, nil, {}) == "!pass 6")
+    assert(not C.command("!bid 6 20", {passWord="bid"}))
+    assert(not C.compose(6, nil, nil, nil, {passWord="out;raid"}))
+end
 for _, cmd in ipairs({
     "pass 6 alt", "bid 6 0", "!pass 0", "bid 2 -2", "bid 2 4.2", "bid 2 1e4", "bid 4 100000001",
     "bid 3 20 alt MT", "bid 3 20 for Foo for Bar", "bid 3 20 mt for", "bid 3 20 x", "bid 3 20\n",

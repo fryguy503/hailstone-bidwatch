@@ -15,17 +15,19 @@ end
 function A.opening(l,officer,seconds)
     local r=l.rules
     local source=r.channels.tell and 'tell' or P.keys(r.channels)[1]
-    local floor=(r.routes[source] or {}).min or r.min
+    local floor=E.nextOffer(l,source)
     local dest=source=='tell' and ('tell '..officer..(r.dual and ' and '..r.second or '')) or source
     local example
     if E.kind(r.method)=='roll' then
         example='/random 0 '..r.rollMax
     else
         local bid,pass=C.words(r)
-        example=('!%s %d %d Main (or MT / Alt)'):format(bid,l.id,floor)
+        local tags=r.alt=='disabled' and 'or MT' or 'or MT / Alt'
+        example=('!%s %d %d Main (%s)'):format(bid,l.id,floor,tags)
         -- Keep the old format for the standard pair. Invitations for custom
         -- words carry both so an invited bidder can withdraw later.
-        if bid~='bid' or pass~='pass' then example=example..' / !'..pass..' '..l.id end
+        if not r.canPass then example=example..' / !'..pass..' disabled'
+        elseif bid~='bid' or pass~='pass' then example=example..' / !'..pass..' '..l.id end
     end
     return ('Bidwatch #%d | %s | %ds | %s | %s | %s'):format(l.id,r.method,seconds or r.duration,dest,example,l.item)
 end
@@ -41,10 +43,13 @@ function A.invitation(msg,link,now,slots,officerChannel)
     if not id or #id>9 or tonumber(id)<1 or #duration>5 or tonumber(duration)<1 or tonumber(duration)>86400
         or not E.kind(method) or E.kind(method)=='roll' or #item>512 or not item:match('%S')
         or (link and item~=link.name) then return end
-    local bid,lot,amount,suffix=example:match('^!(%w+) (%d+) (%d+) Main %(or MT / Alt%)(.*)$')
+    local bid,lot,amount,tags,suffix=example:match('^!(%w+) (%d+) (%d+) Main %(([^()]+)%)(.*)$')
     if lot~=id or #amount>9 or tonumber(amount)<1 or tonumber(amount)>100000000 then return end
-    local pass='pass'
-    if suffix~='' then
+    if tags~='or MT' and tags~='or MT / Alt' then return end
+    local disabled=suffix:match('^ / !(%w+) disabled$')
+    local canPass=not disabled
+    local pass=disabled or 'pass'
+    if canPass and suffix~='' then
         local word,n=suffix:match('^ / !(%w+) (%d+)$')
         if n~=id then return end
         pass=word
@@ -61,7 +66,8 @@ function A.invitation(msg,link,now,slots,officerChannel)
         (E.kind(method)=='private' and not first) then return end
     return {id=tonumber(id),method=method,name=msg.sender,item=item,link=link and link.link,
         channel=channel,first=first or '',second=second or '',amount=tonumber(amount),
-        bidWord=bid,passWord=pass,untilTime=now+tonumber(duration)}
+        bidWord=bid,passWord=pass,canPass=canPass,alt=tags=='or MT' and 'disabled' or nil,
+        untilTime=now+tonumber(duration)}
 end
 
 -- Do not strip arbitrary links from a line and accidentally create a bid,

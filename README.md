@@ -2,12 +2,14 @@
 
 Run concurrent loot auctions on Hailstone. Each character can choose an Auction desk, Multi-lot board or Raid mini while the same bids, clocks and officer records stay active.
 
-Version 0.4.0 is an unsigned local development build. It has offline tests against Lua 5.4 and 5.5. A live raid and server allowlist check are still needed. The script uses Hailstone's Lua and ImGui APIs. It does not modify the client, server, inventory or an external DKP database.
+**[Get Bidwatch 1.0.0](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.0.0)** · [Player commands](#how-players-bid) · [Officer setup](#two-officers) · [Discord reports](#reports-and-discord)
+
+A raid leader can run the whole auction. Bidders can join using ordinary chat messages. The optional bidder window prepares bids and withdrawals. Your guild keeps its existing DKP site and officers confirm eligibility.
 
 ## Try it
 
-1. Extract the **contents** of `Bidwatch-0.4.0.zip` into a new `scripts/lua/Bidwatch/` directory under Hailstone's own data folder. Keep the `ui/modern/` and `ui/gamepad/` folders alongside `init.lua`. The UI folders supply joined channels and item inspection. For a source checkout, the contents of `addon/` go in the same directory.
-2. Once in world, run `/lua run Bidwatch`. The host must permit scripts and the read, commands, events, chat and UI capabilities. Use `/bidwatch` to show or hide the panel. Enable autorun in Scripts if desired.
+1. On Hailstone’s login screen, open **Add-ons → Find add-ons**. In **Install from a link**, paste `fryguy503/hailstone-bidwatch` and choose **Look**. Check the signed Bidwatch card and install. The signing public key is `c53a3cbf5a41621762b22011ec3f5098967f4c2b7688763aab44c928f969b07f`.
+2. Leave **Enabled** on under **My add-ons**. Bidwatch starts when your server permits it. It requests read, commands, events, chat and UI. Use `/bidwatch` to show or hide it. For manual installs under `scripts/lua/Bidwatch/`, keep both UI folders beside `init.lua` and run `/lua run Bidwatch`.
 3. On a new character, follow the three-step practice auction or choose **Skip tour**. Open the sample Crown of Starlight, close bidding, then verify Kestrel's MT declaration or exclude it. Confirm the sample award to see who wins. The example has its own bids, clock and ledger. It sends no messages and records no real awards. Finish or skip once per character. Replay it from **My view** or with `/bidwatch tour`. Any real lots keep running during practice.
 4. To auction a real item, choose **New lot**, start typing the item name, select a match with **Use**, then choose **Open bidding**. For a linked drop, choose **Unrolled → Bid setup**. New characters start with open raid bidding, a 20 DKP minimum, a 5 DKP minimum raise and 60 seconds on a fixed clock. The highest eligible offer pays its bid, including a sole bidder. The simple form lets you change the channel, minimum, raise and duration for this item. Its announcement destination follows the bid channel.
 5. In **Live**, choose **Announce in raid** and confirm when ready. Skip this if you already enabled automatic calls. For lot 1, a player could type `/rsay !bid 1 35`, raise with `/rsay !bid 1 50 MT` or withdraw with `/rsay !pass 1`. At close, check declarations and points with your guild, then confirm **Award**. The result appears in **Ledger**.
@@ -25,14 +27,15 @@ The opening and result calls are off initially. Use **Rules → Timers** to allo
 | `/bidwatch tour` | Start or replay the practice auction |
 | `/bidwatch desk` | Item queue and detailed standings, history, frozen rules, clock and review |
 | `/bidwatch board` | One to four columns of concurrent auctions. Inspect a lot to open its desk |
-| `/bidwatch mini` | One small window with a lot picker and compact controls |
+| `/bidwatch mini` | Compact lot picker, or side-by-side officer queue and bidder form in the wide full interface |
 | `/bidwatch settings` | Startup layout, automatic switching, accents, spacing, alerts, quick bids and confirmations |
 | `/bidwatch new Item name` | New lot form with a name filled in |
+| `/bidwatch start` or `/bidwatch start 2` | Immediately open the first queued item or a specified queue position using its saved rules |
 | `/bidwatch bid 6` | Bid form for lot 6 |
 | `/bidwatch rules`, `unrolled`, `review`, `officers`, `intake`, `ledger`, `live` | Open the named page |
 | `/bidwatch save`, `/bidwatch hide` | Save now or hide the window without stopping the clocks |
 
-For automatic switching, set Mini at or below 1 and Board at or above 3 with Auction desk as the base view. The board threshold wins if the thresholds overlap. Choosing a view manually disables both thresholds. Each view has its own window size and position. Presets under **My view** apply only to this character.
+For automatic switching, set Mini at or below 1 and Board at or above 3 with Auction desk as the base view. The board threshold wins if the thresholds overlap. Choosing a view manually disables both thresholds. Each view has its own window size and position. Auction desk expands for multiple lots. The wide full interface includes direct links to **Bids & raises**, **Timers**, **Presets** and **Discord**. **Intake** is accessible from **Lot tools** or `/bidwatch intake`. In Raid mini, choose an item in the officer queue to fill the bidder form. Only the send buttons transmit an offer. The icons illustrate item categories. Inspect the link to confirm the actual item and augments. Presets under **My view** apply only to this character.
 
 ## Find and link the right item
 
@@ -44,7 +47,7 @@ For automatic switching, set Mini at or below 1 and Board at or above 3 with Auc
 
 ## How players bid
 
-Players can send plain messages without installing Bidwatch. Always use the lot number. For a two-officer private auction, send the same bid, revision or pass to both officers.
+Players can send plain messages without installing Bidwatch. Officers monitoring their own auction should record their own bids in **Intake**, since outgoing chat echoes are ignored. Always use the lot number. For a two-officer private auction, send the same bid, revision or pass to both officers.
 
 ```text
 /tell Rell !bid 6 125 MT for Kestrel
@@ -122,7 +125,7 @@ Claims use the same bid message with a positive placeholder amount. The method d
 2. Both officers configure the same lead and second names, enable dual records, check the displayed method and save. Starting from open DKP selects sealed first price and private tells. Choose sealed second price in **Rules** if that is your guild policy. If using attendance, EPGP, priority or roll modifiers, check the optional character settings under Rules → Eligibility on both monitors. Display preferences, site addresses, optional character settings and chat slots stay local.
 3. Run **Check sync**. The other officer chooses **Reply with status** within 90 seconds. A matching reply confirms that the saved auction rules match at that time. A timeout can mean a missed message, a wrong channel or mismatched officer names. If the rules differ, use **Propose saved rules**. The other officer reviews and accepts. Run the check again. Changed local defaults require a fresh proposal.
 4. Leave automatic chat off for a coordinated opening. The lead opens a lot and chooses **Invite monitor**. The second officer reviews the item and lot rules in **Officers**, chooses **Start independent record**, then **Send ready** in Live. One identical unrolled link is associated with the accepted item if available. The lead checks for the matching item and rules confirmation, then confirms **Announce in…**. The call includes the remaining time. Both clocks run locally from each officer's start. Readiness confirms the item, rules and round, without comparing bids or synchronizing clocks. Only the lead can issue opening calls in paired mode.
-5. Close both records, independently verify or exclude flagged declarations, resolve ties identically and select **Approve and send code** on each side. Check the records and the other officer's identity privately. Confirm the peer's matching code on each side before recording the local award. Only the lead should announce it. If the first message arrived before the other officer closed, resend it.
+5. Close both records, independently verify or exclude flagged declarations, resolve ties identically and select **Approve and send code** on each side. Check the records and the other officer's identity privately. Confirm the peer's matching code on each side before recording the local award. Only the lead should announce it. If the first message arrived before the other officer closed, resend it. After an award, select it in **Ledger** and use **Resend approval** to send the original code again before starting the next night.
 6. If the records differ, review both histories and the original tells. Reopen on both sides and have the bidder confirm a valid revision or withdrawal. If reconciliation is impossible, cancel and rerun. Neither chat nor a comparison code authenticates a sender. The code is a short checksum and cannot verify authorship.
 
 The original tells remain readable by their recipients. Bidwatch hides private values and orders live private receipts alphabetically. It compares local records without sending the bid list. The in-game channel is visible to its members. English formatted chat can be delayed, dropped, locally reproduced or filtered. Check both logs before awarding.
@@ -135,7 +138,7 @@ Public reports omit losing offers. Formats include Discord, plain text, player t
 
 For a shared destination, the officer with the webhook keeps it private. Other officers can send a public report to the officer channel for review, up to 4,096 bytes per report. The owner verifies it under **Officers**, exports it, and chooses whether to post. No webhook URL travels through Bidwatch. The script does not provide a hosted invitation service.
 
-Run the optional Python 3 helper outside Hailstone, substituting the exported file path.
+Download and extract [Bidwatch-Report-1.0.0.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.0.0/Bidwatch-Report-1.0.0.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
 
 ```text
 python tools/report.py path/to/character-report.lua
@@ -147,7 +150,7 @@ The first command previews the report. Copy supports Windows. Posting prompts pr
 
 ## Recovery and testing
 
-Upgrading directly from 0.1.0 keeps the original file untouched. New saves use a separate `*-v2.lua` file. Preferences, saved rules, old queue names and awarded items carry over. Start fresh auctions for any unsettled legacy bids. No previous account data or DKP balances are imported. Both officers need the same add-on version.
+Upgrading directly from the 0.1.0 development build keeps the original file untouched. New saves use a separate `*-v2.lua` file. Preferences, saved rules, old queue names and awarded items carry over. Start fresh auctions for any unsettled legacy bids. No previous account data or DKP balances are imported. Both officers need the same add-on version.
 
 Character and world settings save after changes, normally within a second. Use `/bidwatch save` before stopping the script. Restarted lots go to review and previous approvals are cleared. Check for missed messages, then reopen if needed. The chat queue is never replayed after restart. Host file limits still apply. Export and keep backups of important results.
 
@@ -167,4 +170,4 @@ python -B tests/report.py
 python -B tools/package.py ../hailstone-client/tools/make_addon.py
 ```
 
-The script tests use synthetic chat, controlled time and a simulated host. The packager validates the archive and writes the unsigned manifest. It does not sign, upload, install or activate the add-on. Before a public release, use two clients and a test bidder on the target server. Verify the joined list and remapping, inspect a real socketed item, and check its opening and award links in chat. Test a matching sync reply, a deliberate settings mismatch and two simultaneous linked lots. Send different private amounts to the two officers and verify that an award is blocked. Reconcile the records and check both approvals. Verify server policy, raid range checks, zoning and a disposable Discord channel. Sign the release manifest with Hailstone's signing tool offline.
+The script tests use synthetic chat, controlled time and a simulated host. The packager validates the archive and writes the unsigned manifest. It does not sign, upload, install or activate the add-on. For a guild rehearsal, use two clients and a test bidder on your target server. Verify the joined list and remapping, inspect a real socketed item, and check its opening and award links in chat. Test a matching sync reply, a deliberate settings mismatch and two simultaneous linked lots. Send different private amounts to the two officers and verify that an award is blocked. Reconcile the records and check both approvals. Verify server policy, raid range checks, zoning and a disposable Discord channel. For release builds, sign the generated manifest outside the repository with Hailstone's signing tool. Use `python -B tools/verify_release.py --help` for the signed installation checks.

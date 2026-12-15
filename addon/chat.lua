@@ -81,6 +81,13 @@ function C.items(line, extractLinks, parseItemLink)
     end
 end
 
+-- Match the paths rejected by the external report helper, including
+-- versioned Discord API URLs. Reject before officer messages are encoded.
+function C.hasWebhook(text)
+    local lower=text:lower()
+    return lower:find('/api/webhooks/',1,true) or lower:find('/api/v%d+/webhooks/')
+end
+
 -- Use a freshly resolved slot for a joined channel. Never fall back to
 -- the selected chat window or interpolate user text into a command name.
 function C.send(channel, text, target, slot)
@@ -90,6 +97,7 @@ function C.send(channel, text, target, slot)
         or text:find("${", 1, true) or text:find("%%[TtMmSsOoPpRr]") then
         return nil, "Use one plain line up to 512 bytes without chat substitutions"
     end
+    if C.hasWebhook(text) then return nil,"Remove webhook links before sending." end
     local cmd = outgoing[channel]
     if cmd then
         if slot ~= nil then return nil, "Choose a distinct channel name" end
@@ -115,6 +123,14 @@ function C.compose(id, amount, designation, char, rules)
     if not id then return nil, "Invalid lot number" end
     local bid, pass, why = C.words(rules)
     if not bid then return nil, why end
+    -- Bidders can have their own unrelated default rules. Only apply
+    -- restrictions from the selected invitation or its withdrawal shortcut.
+    if rules and rules.id==id then
+        if rules.canPass==false and amount==nil then return nil, "Withdrawals are disabled for this lot." end
+        if amount and rules.alt=="disabled" and tag(designation)=="Alt" then
+            return nil, "Alt bidding is disabled for this lot."
+        end
+    end
     if amount == nil then return "!" .. pass .. " " .. id end
     amount = integer(amount, 1, 100000000)
     if not amount then return nil, "Enter a positive whole bid" end

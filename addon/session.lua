@@ -132,7 +132,10 @@ end
 local function obsolete(s,q)
     if not q.lot then return false end
     local l=s.db.lots[q.lot]
-    if not l or l.round~=q.round or (q.status and l.status~=q.status) then return true end
+    if not l or l.round~=q.round then return true end
+    -- A monitor can accept the other record and award before their own
+    -- comparison code leaves the queue. The award freezes the same record.
+    if q.status and l.status~=q.status and not (q.approval and l.status=='awarded') then return true end
     if q.revision and q.revision~=l.revision then return true end
     if q.deadline and q.deadline~=l.deadline then return true end
     return q.automatic and not s.p.announce
@@ -259,6 +262,7 @@ function S:release(key,restore)
 end
 
 function S:linkedItem(name,link)
+    if C.hasWebhook(name) then return nil,'Remove webhook links from item names.' end
     if not link then
         if name:find('%c') then return nil,'Enter one item name or select a link.' end
         return {name=name}
@@ -361,6 +365,7 @@ end
 function S:act(action,id,arg)
     local l=self.db.lots[id]
     if not l then return self:result(nil,'No lot selected.') end
+    local approval=action=='award' and l.rules.dual and l.approvedRecord
     local ok,err
     if action=='extend' then ok,err=E.extend(self.db,id,arg,self.now)
     elseif action=='resolve' then ok,err=E.resolve(self.db,id,arg)
@@ -377,6 +382,7 @@ function S:act(action,id,arg)
     self:log('#'..id..' '..action)
     self:result(ok,nil,'#'..id..' '..l.status)
     if action=='award' then
+        if approval then l.approvalCode=C.digest(approval) end
         local a=self.db.ledger[#self.db.ledger]
         a.night=self.night
         self.reportId,self.page=a.id,'Ledger'
@@ -418,6 +424,11 @@ function S:nightReset()
             return self:result(nil,'Award or cancel outstanding lots first.')
         end
     end
+    for _,q in ipairs(self.queue) do
+        if q.approval and q.expires>self.now and not obsolete(self,q) then
+            return self:result(nil,'Wait for pending officer approval messages first.')
+        end
+    end
     self.db.lots,self.favorites,self.orders,self.compare,self.notices={},{},{},{},{}
     self.night,self.reportId=self.night+1,nil
     self.db.night=self.night
@@ -433,6 +444,10 @@ function S:clearSync()
     self.parts,self.proposal,self.invites={},nil,{}
     self.ping,self.reply,self.checked,self.ready=nil,nil,nil,{}
     self.compare,self.sharedReport={},nil
+    -- Approval receipts belong to the channel where they were reviewed.
+    for _,l in pairs(self.db.lots) do
+        if l.status=='review' and l.rules.dual then l.approvals,l.approvedRecord={},nil end
+    end
 end
 
 function S:channel(name,slot,officer)
@@ -496,7 +511,7 @@ function S:sync(kind,id)
         text=P.encode(r)
     elseif kind=='report' then
         text=P.report(self.db,self.p,self.reportId,self.night)
-        if #text==0 or #text>4096 or text:lower():find('/api/webhooks/',1,true) then
+        if #text==0 or #text>4096 or C.hasWebhook(text) then
             return self:result(nil,'Select a public report up to 4096 bytes, without webhook links.')
         end
     elseif kind=='lot' and l and l.status=='live' and r.dual then
@@ -504,12 +519,18 @@ function S:sync(kind,id)
             return self:result(nil,'Save the same officer pair on both clients. Only the lead sends lot invitations.')
         end
         text=C.digest(P.encode(self.db.rules))..' '..P.encode(r)..' '..(l.link or l.item)
+    elseif kind=='approve' and l and l.status=='awarded' and r.dual and l.approvals[self.name:lower()] then
+        -- Only replay the original accepted code. Never create another
+        -- award or validate an altered record from the ledger.
+        text=l.approvalCode
+        if not text then return self:result(nil,'No saved comparison code for this award.') end
     elseif kind=='approve' and l and l.status=='review' and r.dual and E.winner(self.db,id) then
         if E.pending(self.db,id)>0 then return self:result(nil,'Verify the declared bids first.') end
         if r.method=='percent' and not l.manualCost then return self:result(nil,'Enter the externally determined cost first.') end
         record=E.record(self.db,id)
         text=C.digest(record)
     else return self:result(nil,'Check the lot status and winner first.') end
+    if C.hasWebhook(text) then return self:result(nil,'Remove webhook links before sending.') end
     local parts,err=C.encode(kind,token or id or C.digest(text),text)
     if not parts then return self:result(nil,err) end
     if #self.queue+#parts>40 then return self:result(nil,'Wait for earlier messages first.') end
@@ -519,7 +540,7 @@ function S:sync(kind,id)
         if l then
             local q=self.queue[#self.queue]
             q.lot,q.round,q.status=l.id,l.round,l.status
-            if record then q.revision=l.revision end
+            if kind=='approve' then q.revision,q.approval=l.revision,true end
         end
     end
     if kind=='check' then
@@ -569,13 +590,16 @@ function S:officer(msg)
         local l=self.db.lots[id]
         if not l or not l.rules.dual or l.status~='review' or peer(self.name,l.rules)~=sender then return end
         if #data.text~=8 or not data.text:match('^%x+$') then return end
+        local previous=self.compare[id]
+        if previous and previous.name:lower()==sender and previous.code==data.text
+            and l.approvals[sender] then return end
         self.compare[id]={name=msg.sender,code=data.text}
         l.approvals[sender]=nil
         self.dirty=true
         self.message='Officer comparison received for #'..id..'. Check the records.'
     elseif peer(self.name,self.db.rules)==sender then
         if data.kind=='report' and C.digest(data.text)==data.token then
-            if data.text:find('[%z\1-\9\11-\31\127]') or data.text:lower():find('/api/webhooks/',1,true) then return end
+            if data.text:find('[%z\1-\9\11-\31\127]') or C.hasWebhook(data.text) then return end
             self.sharedReport={from=msg.sender,text=data.text}
             self.message='Public report received. Check Officers before exporting.'
         elseif data.kind=='rules' and C.digest(data.text)==data.token then
@@ -666,7 +690,9 @@ function S:submit(id,amount,tag,char,channel,first,second,invitation)
     end
     if amount then
         local bid,pass=C.words(rules)
-        self.outgoing[id]={id=id,text=text,channel=channel,first=first,second=second,bidWord=bid,passWord=pass}
+        local sent={id=id,text=text,channel=channel,first=first,second=second,bidWord=bid,passWord=pass}
+        if rules.id==id then sent.canPass,sent.alt=rules.canPass,rules.alt end
+        self.outgoing[id]=sent
     else
         self.outgoing[id]=nil
     end
@@ -690,6 +716,10 @@ function S:opening(msg,link)
     if msg.slot and msg.slot~=self:slots()[msg.channel] or msg.channel==self.p.officerChannel then return end
     local invite=Calls.invitation(msg,link,self.now,self:slots(),self.p.officerChannel)
     if not invite then return end
+    for i=#self.invitations,1,-1 do
+        local old=self.invitations[i]
+        if old.id==invite.id and old.name:lower()==invite.name:lower() then table.remove(self.invitations,i) end
+    end
     bounded(self.invitations,invite,20)
     if self.p.alertNew then self.message='New bid invitation from '..msg.sender..'. Check Bid.' end
 end

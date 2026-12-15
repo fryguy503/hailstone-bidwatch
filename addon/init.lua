@@ -68,15 +68,21 @@ local function command(verb,...)
     if panel.tour and (pages[verb] or verb=='view' or verb=='desk' or verb=='board' or verb=='mini') then
         panel:leaveTour()
     end
-    if verb=='hide' then s.visible=false
+    if verb=='start' then
+        local i=tonumber((...)) or (select('#',...)==0 and 1)
+        if i and s.orders[i] then
+            panel:leaveTour()
+            if s:dequeue(i,true) then panel.sourceFilter='All' end
+        else s.message='Choose a valid queue position in New lot.' end
+    elseif verb=='hide' then s.visible=false
     elseif verb=='view' then s:view((... or ''):lower())
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
     elseif pages[verb] then
         s.page=pages[verb]
         if verb=='new' then panel:prepare(table.concat({...},' ')) end
-        if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil end
+        if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil; panel.manualBid=true end
     elseif verb=='save' then s.dirty=true;save()
-    else s.message='Use /bidwatch tour, desk, board, mini, new, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
+    else s.message='Use /bidwatch tour, desk, board, mini, new, start, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
 
 mq.bind('/bidwatch',command)

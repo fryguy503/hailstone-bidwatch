@@ -27,8 +27,24 @@ local img={}
 ImGuiCond={FirstUseEver=4}
 ImGuiInputTextFlags={ReadOnly=1}
 local depth=0
+ImGuiStyleVar=setmetatable({},{__index=function(_,key) return key end})
+ImGuiCol=ImGuiStyleVar
+ImGuiWindowFlags={NoTitleBar=1,AlwaysAutoResize=64}
+function img.GetIO() return {width=1440,height=900} end
+function img.GetCursorScreenPos() return 20,15 end
+function img.GetCursorPosX() return 20 end
+function img.CalcTextSize(label) return #label*7,15 end
+function img.DrawText(_,_,_,_,_,_,label) output[#output+1]=label end
+for _,k in ipairs({'SetNextWindowPos','SetCursorPosX','DrawLine','DrawRect','DrawRectFilled','Dummy',
+    'DrawCircleFilled','IsItemHovered','SetTooltip','SetCursorScreenPos'}) do img[k]=noop end
 img.PushID=function() depth=depth+1 end
 img.PopID=function() depth=depth-1;assert(depth>=0) end
+for _,k in ipairs({'StyleVar','StyleColor','Font'}) do
+    img['Push'..k]=img.PushID
+    img['Pop'..k]=function(n) for _=1,n or 1 do img.PopID() end end
+end
+img.PushChatFont=img.PushFont
+img.BeginGroup,img.EndGroup=img.PushID,img.PopID
 img.Begin=function() return true,true end
 img.BeginChild=function() depth=depth+1;return true end
 img.EndChild=img.PopID
@@ -47,12 +63,13 @@ function img.Checkbox(k,v)
     return v,false
 end
 function img.InputText(k,v)
+    k=k:gsub('^##','')
     if fields[k] then local r=fields[k];fields[k]=nil;return r,true end
     return v,false
 end
 function img.InputTextMultiline(_,s) text('%s',s); return s,false end
 function img.SetClipboardText() error('No clipboard capability') end
-function img.BeginCombo(k) return choice and k==choice[1] end
+function img.BeginCombo(k) return choice and (k==choice[1] or k=='##'..choice[1]) end
 function img.Selectable(k,selected)
     if choice and k==choice[2] then choice=nil;return true,true end
     return selected,false
@@ -345,7 +362,10 @@ has(press(),'!offer 1 20   /   !drop 1')
 receive("Mira tells RaidLoot:6, '!bid 1 70 MT'")
 has(press(),'No eligible bids')
 receive("Mira tells RaidLoot:6, '!offer 1 65 MT'")
-has(press(),'Mira  MT  65')
+local offer=press()
+has(offer,'Mira')
+has(offer,'MT')
+has(offer,'65 DKP')
 receive("Mira tells RaidLoot:6, '!drop 1'")
 has(press(),'No eligible bids')
 receive("Mira tells RaidLoot:6, 'OFFER 1 50 MT'")
@@ -385,4 +405,37 @@ frame(1100)
 local seconds=assert(chat[8]:match('^/rsay Bidwatch #2 | open | (%d+)s | raid | !offer 2 20'))
 assert(tonumber(seconds)<60 and chat[8]:sub(-#raw)==raw)
 assert(not files['sandbox/thane-'..require('chat').digest('test')..'-v2.lua'].p.announce)
+bind('new','Sunfire Band');press('Queue')
+bind('start','bogus');has(press(),'valid queue position')
+bind('start')
+has(press(),'Sunfire Band')
+-- Full navigation, queue and bidder controls share the same auction state.
+bind('settings')
+press('Simple interface')
+width=950
+bind('board')
+local board=press()
+has(board,'Live auctions')
+has(board,'Sunfire Band')
+has(board,'Ring of Ice')
+press('Raid mini')
+local two=press()
+has(two,'Officer queue')
+has(two,'Incoming bids')
+press('Use lot #3')
+has(press(),'/rsay !offer 3 20 Main')
+press('Auction desk')
+press('##pick2')
+has(press(),'Ring of Ice')
+press('\u{f017}  Timers##page6')
+has(press(),'Bids leave the deadline fixed.')
+press('\u{f1d8}  Discord##page10')
+has(press(),'Discord report')
+press('New lot##head')
+press('Simple bidding')
+has(press(),'Simple bidding')
+width=360
+bind('mini')
+has(press(),'Ring of Ice')
+assert(#chat==8)
 print('host: tour, bids, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')

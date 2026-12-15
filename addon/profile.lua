@@ -20,8 +20,8 @@ end
 function P.preferences(existing)
     return {
         view='desk', start='last', theme='Gold', density='Normal', sort='Number',
-        hideClosed=true, showSender=false, dkpSite="", showSource=true, showTimers=true, showCounts=true,
-        compactAt=0, boardAt=0, columns=2, alert=10, focusNew=false, simple=not existing,
+        hideClosed=true, showSender=false, dkpSite="", showSource=true, showTimers=true, bars=true, showCounts=true,
+        compactAt=0, boardAt=0, columns=3, alert=10, focusNew=false, simple=not existing,
         tourDone=existing or false, announce=false, officerChannel='', slots={}, outChannel=existing and 'tell' or 'raid',
         receiver='', witness='', tag='Main', quickStep=5, label='Raid night',
         format='Discord', detail=false, sessionOnly=true, autoOpen=true,
@@ -208,6 +208,7 @@ function P.migrate(file)
         for _,k in ipairs({'id','item','winner','cost','currency','method','tag','picked','time','night','phase'}) do
             entry[k]=a[k]
         end
+        entry.currency,entry.method,entry.night=entry.currency or 'DKP',entry.method or 'legacy',entry.night or 1
         db.ledger[#db.ledger+1]=entry
     end
     local profiles={}

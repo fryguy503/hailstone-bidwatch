@@ -289,4 +289,49 @@ assert(timer:act('extend',1,15))
 assert(not timer:drain())
 timer:tick(31)
 assert(timer:drain():find('extended'))
+-- An officer can finish a review before the next 750 ms send slot. Their
+-- peer still needs the original comparison code after the local award.
+do
+    local a,b=client("Rell",0,3),client("Nara",3,4)
+    for _,s in ipairs({a,b}) do
+        assert(s:rules({lead="Rell",second="Nara",dual=true}))
+        assert(s:open("Topaz"))
+        assert(s:line("Mira tells you, '!bid 1 50'"))
+        assert(s:act("close",1) and s:sync("approve",1))
+    end
+    relay(a,b)
+    assert(b:accept("approval"))
+    assert(a:sync("approve",1))
+    relay(a,b) -- duplicate of an already verified comparison
+    assert(b:act("award",1))
+    assert(not b:nightReset())
+    local lost=assert(b:drain()) -- dropped in transit
+    assert(not a:act("award",1))
+    assert(b:sync("approve",1) and b:drain()==lost)
+    assert(b:sync("approve",1))
+    relay(b,a)
+    assert(a:accept("approval") and a:act("award",1))
+    assert(#b.db.ledger==1 and #a.db.ledger==1)
+    assert(b:nightReset())
+    assert(not b:sync("approve",1))
+end
+
+-- Use a legal offer in the invitation even if the minimum is off the
+-- configured increment. Refresh it at send time when bids arrived first.
+do
+    local s=S.new("Rell",0)
+    local r=E.simpleRules()
+    r.routes.raid={min=21,multiple=5,step=8}
+    assert(s:open("Sapphire",nil,r) and s:call(1))
+    local buyer=S.new("Rey",0)
+    local function receive(call)
+        buyer:line("Rell tells the raid,  '"..call:match("^/rsay (.+)$").."'")
+    end
+    receive(assert(s:drain()))
+    assert(#buyer.invitations==1 and buyer.invitations[1].amount==25)
+    assert(s:call(1))
+    assert(s:line("Mira tells the raid,  '!bid 1 45'"))
+    receive(assert(s:drain()))
+    assert(#buyer.invitations==1 and buyer.invitations[1].amount==55)
+end
 print("officers: linked lots, synchronized triggers, two tells, independent approval and result delivery passed")

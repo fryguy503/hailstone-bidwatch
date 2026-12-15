@@ -120,6 +120,10 @@ local function routeFor(r, ch)
     return combined
 end
 
+local function roundOffer(route,amount)
+    return math.ceil(amount/route.multiple)*route.multiple
+end
+
 -- Check nested input before copying it. Imported profiles may be malformed.
 function E.validate(raw)
     if type(raw)~="table" then return nil,"Rules must be a table" end
@@ -174,6 +178,10 @@ function E.validate(raw)
             local route=routeFor(r,ch)
             if route.step==0 and route.raise~="match" and kinds[r.method]=="public" then
                 return nil,"Use match to allow equal bids"
+            end
+            if (kinds[r.method]=="public" or kinds[r.method]=="private")
+                and roundOffer(route,route.min)>maxPoints then
+                return nil,"No valid opening amount for "..ch
             end
         end
 
@@ -507,25 +515,6 @@ function E.winner(s,id)
     return rows[1]
 end
 
-function E.price(s,id)
-    local l=s.lots[id]
-    local winner=E.winner(s,id)
-    if not winner then return 0 end
-    local r=l.rules
-    if r.method=="second" or r.method=="proxy" then
-        local rows=E.rank(s,id)
-        local runner=rows[1]
-        if runner==winner then runner=rows[2] end
-        if runner and runner.tier==winner.tier then
-            local price=unweight(r,winner.tag,runner.score+r.step)
-            return math.min(winner.amount,math.max(winner.floor,price))
-        end
-        return winner.floor
-    end
-    if r.method=="percent" then return l.manualCost or 0 end
-    return winner.cost
-end
-
 local function stepAt(route,amount)
     if route.raise=="match" then return 0 end
     if route.raise=="tiered" and amount>=route.threshold then return route.high end
@@ -533,8 +522,30 @@ local function stepAt(route,amount)
     return route.step
 end
 
-function E.nextBid(s,id,ch,sender,declared)
+function E.price(s,id)
     local l=s.lots[id]
+    local winner=E.winner(s,id)
+    if not winner then return 0 end
+    local r=l.rules
+    if r.method=="second" or r.method=="proxy" then
+        local route=routeFor(r,winner.channel)
+        local rows=E.rank(s,id)
+        local runner=rows[1]
+        if runner==winner then runner=rows[2] end
+        local price=route.min
+        if runner and runner.tier==winner.tier then
+            local needed=runner.score+stepAt(route,runner.score)
+            price=math.max(price,unweight(r,winner.tag,needed))
+        end
+        return math.min(winner.amount,roundOffer(route,price))
+    end
+    if r.method=="percent" then return l.manualCost or 0 end
+    return winner.cost
+end
+
+-- Calls and bid validation must agree on the next legal offer. An empty
+-- sender asks for a new bidder's floor, without any private revision data.
+function E.nextOffer(l,ch,sender,declared)
     if not l or not l.rules.channels[ch] then return nil,"Channel not enabled" end
     local r,route=l.rules,routeFor(l.rules,ch)
     local kind=kinds[r.method]
@@ -546,11 +557,12 @@ function E.nextBid(s,id,ch,sender,declared)
     local required=route.min
     if kind=="public" then
         -- A main-first opening has independent public floors for the two tiers.
-        for _,row in ipairs(E.rank(s,id)) do
-            if row.tier==tier(r,tag) then
-                required=math.max(required,unweight(r,tag,row.score+stepAt(route,row.score)))
-                break
-            end
+        local target,top=tier(r,tag),nil
+        for _,row in pairs(l.bids) do
+            if row.tier==target and (not top or row.score>top) then top=row.score end
+        end
+        if top then
+            required=math.max(required,unweight(r,tag,top+stepAt(route,top)))
         end
     end
     -- A change of declaration must not bypass the sender's own raise rule,
@@ -559,7 +571,11 @@ function E.nextBid(s,id,ch,sender,declared)
         local prev=l.bids[key].amount
         required=math.max(required,prev+stepAt(route,prev))
     end
-    return math.ceil(required/route.multiple)*route.multiple
+    return roundOffer(route,required)
+end
+
+function E.nextBid(s,id,ch,sender,declared)
+    return E.nextOffer(s.lots[id],ch,sender,declared)
 end
 
 -- Snapshot ranking inputs when the bid arrives. Where the ranking belongs to
@@ -586,12 +602,12 @@ local function qualify(s,l,row,p,input,route,winCount)
             score,cost,currency=0,0,"free"
         elseif method=="epgp" then
             if not p then return nil,"Enter EP and GP for the recipient" end
-            score,cost,currency=p.ep/p.gp,r.min,"GP"
+            score,cost,currency=p.ep/p.gp,floor,"GP"
         elseif method=="priority" or method=="suicide" then
             if not p or p.priority==0 then return nil,"Not on the priority list" end
             score,cost,currency=maxPoints+1-p.priority,0,"free"
         else
-            score,cost=0,method=="percent" and 0 or r.min
+            score,cost=0,method=="percent" and 0 or floor
         end
         amount=cost
     else
@@ -601,7 +617,7 @@ local function qualify(s,l,row,p,input,route,winCount)
         if amount%route.multiple~=0 then return nil,"Bid in multiples of "..route.multiple end
         if method=="platinum" then currency="pp" end
     end
-    local minimumCharge=method=="percent" and r.min or amount
+    local minimumCharge=method=="percent" and floor or amount
     if row.tag=="Alt" and r.alt=="cap" and currency=="DKP" and minimumCharge>r.cap then
         return nil,"Alt cap is "..r.cap
     end
@@ -707,7 +723,7 @@ function E.setCost(s,id,amount)
     end
     local winner=E.winner(s,id)
     if not winner or E.pending(s,id)>0 then return nil,"Verify bids and choose the winner first" end
-    if not integer(amount,l.rules.min,maxPoints) then return nil,"Enter a whole charge at least "..l.rules.min end
+    if not integer(amount,winner.floor,maxPoints) then return nil,"Enter a whole charge at least "..winner.floor end
     if winner.tag=="Alt" and l.rules.alt=="cap" and amount>l.rules.cap then
         return nil,"Alt cap is "..l.rules.cap
     end
@@ -828,6 +844,9 @@ function E.award(s,id,now)
     local award={id=id,item=l.item,itemId=l.itemId,link=l.link,winner=winner.char,sender=winner.sender,tag=winner.tag,
         amount=winner.amount,cost=cost,currency=winner.currency,method=(l.initialRules or r).method,
         time=now,night=s.night or 1,phase=l.phase}
+    -- A manual close and award may both happen before the next timer tick.
+    -- Retire the pending close before the award or a new raid night.
+    supersede(s,l)
     l.status,l.approvedRecord="awarded",nil
     s.ledger[#s.ledger+1]=award
     return award

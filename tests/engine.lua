@@ -371,6 +371,34 @@ test("per-source routes, tiered, percentage, multiples, distance",function()
     eq(E.price(s,1),95)
 end)
 
+test("channel floors, multiples, and raises determine the payable price",function()
+    local route={min=21,step=12,raise="percent",multiple=5}
+    for _,method in ipairs({"second","proxy"}) do
+        local s=begin({method=method,routes={tell=route}})
+        eq(E.nextBid(s,1,"tell","Rell"),25)
+        assert(bid(s,1,"Mira",120,1))
+        eq(E.price(s,1),25)
+        assert(bid(s,1,"Rey",90,2))
+        eq(E.price(s,1),105) -- 90 + ceil(10.8) = 101, rounded to five
+        assert(bid(s,1,"Finn",115,3))
+        eq(E.price(s,1),120) -- never charge more than the winning offer
+    end
+    local s=begin({routes={tell={raise="tiered",threshold=50,high=15}}})
+    assert(bid(s,1,"Mira",100,1))
+    assert(bid(s,1,"Rey",55,2))
+    eq(E.price(s,1),70)
+    reject(E.validate({min=99999999,multiple=70000000}))
+    s=begin({method="fixed",routes={tell=route}})
+    assert(bid(s,1,"Mira",1,1))
+    eq(settle(s,1,2).cost,21) -- claims use the fixed cost, no raise increment
+    s=begin({method="percent",routes={tell=route}})
+    assert(bid(s,1,"Mira",1,1))
+    assert(E.close(s,1,2))
+    reject(E.setCost(s,1,20))
+    assert(E.setCost(s,1,21))
+    eq(assert(E.award(s,1,3)).cost,21)
+end)
+
 test("withdrawal cutoffs, public leader, re-entry, revisions",function()
     local s=begin({method="open",leaderPass=false,rejoin=false,cutoff=10})
     assert(bid(s,1,"Sam",50,0))

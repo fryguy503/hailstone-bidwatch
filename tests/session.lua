@@ -255,6 +255,42 @@ assert(solo:verify(2, "Kestrel", true) and E.pending(solo.db, 2) == 0)
 assert(solo:act("award", 2))
 assert(solo.db.ledger[1].winner == "Kestrel" and solo.db.ledger[1].cost == 505)
 
+-- A different officer channel requires fresh review and approval.
+do
+    local a,b=S.new("Rell",0),S.new("Nara",10)
+    configure(a,1)
+    configure(b,3)
+    for _,o in ipairs({a,b}) do
+        assert(o:open("Emerald"))
+        assert(o:line("Mira tells you, '!bid 1 45'"))
+        assert(o:act("close",1))
+        assert(o:sync("approve",1))
+    end
+    dispatch(a,b)
+    dispatch(b,a)
+    assert(a:accept("approval") and a:channel("NewCouncil",2,true))
+    assert(not a:act("award",1) and not a:accept("approval"))
+end
+
+-- Do not leave a late close announcement after an award or new night.
+do
+    local s=S.new("Rell",0)
+    s.p.announce=true
+    assert(s:open("Emerald") and s:drain())
+    assert(s:line("Mira tells the raid,  '!bid 1 45'"))
+    assert(s:act("close",1) and s:act("award",1))
+    assert(s:drain():find("Award #1",1,true))
+    assert(s:nightReset())
+    s:tick(1)
+    assert(not s:drain())
+    configure(s,1)
+    for _,path in ipairs({"/api/webhooks/","/api/v10/webhooks/","/API/V10/WEBHOOKS/"}) do
+        assert(not s:open(path) and not s:send("raid",path))
+        s.p.label,s.p.sessionOnly=path,false
+        assert(not s:sync("report") and not s:drain())
+    end
+end
+
 -- Two-officer mode should never duplicate public countdown calls.
 local timer = S.new("Rell", 0)
 configure(timer, 3)

@@ -98,7 +98,7 @@ def deliver(path, part):
     conn = http.client.HTTPSConnection("discord.com", timeout=15)
     try:
         conn.request("POST", path + "?wait=true", body=payload, headers={
-            "Content-Type": "application/json", "User-Agent": "Bidwatch-Report/1.0"
+            "Content-Type": "application/json", "User-Agent": "Bidwatch-Report/1.1"
         })
         response = conn.getresponse()
         if response.status != 200:

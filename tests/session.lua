@@ -1,6 +1,22 @@
 package.path = "addon/?.lua;" .. package.path
 local S, E, P = require("session"), require("engine"), require("profile")
 
+-- The live extension shortcut stays local, including after loading an
+-- older profile. It is never part of the shared auction rules.
+do
+    local s=S.new("Rell",0)
+    local saved=s:save()
+    saved.p.extension=nil
+    assert(S.new("Rell",0,saved).p.extension==15)
+    saved.p.extension=25
+    local restored=S.new("Rell",0,saved)
+    assert(restored.p.extension==25 and not restored.db.rules.extension)
+    for _,v in ipairs({0,1.5,86401,"bad"}) do
+        saved.p.extension=v
+        assert(S.new("Rell",0,saved).p.extension==15)
+    end
+end
+
 -- A fresh character can run an auction locally without joining extra
 -- channels or sending automatic chat. Save the tour separately per character.
 do

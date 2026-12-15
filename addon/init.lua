@@ -59,7 +59,7 @@ local function save()
 end
 
 local pages={live='Live',bid='Bid',rules='Rules',ledger='Ledger',officers='Officers',
-    review='Review',unrolled='Unrolled',intake='Intake',settings='My view',new='New lot'}
+    review='Review',unrolled='Unrolled',intake='Intake',settings='Settings',new='New lot'}
 local function command(verb,...)
     verb=(verb or ''):lower()
     if verb=='' then s.visible=not s.visible; return end
@@ -78,6 +78,7 @@ local function command(verb,...)
     elseif verb=='view' then s:view((... or ''):lower())
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
     elseif pages[verb] then
+        if panel:settings(pages[verb]) then return end
         s.page=pages[verb]
         if verb=='new' then panel:prepare(table.concat({...},' ')) end
         if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil; panel.manualBid=true end

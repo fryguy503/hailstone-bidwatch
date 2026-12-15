@@ -1,10 +1,13 @@
 -- A name alone never supplies a link. Keep the complete tag from the client,
 -- including its hash, augment, evolution and ornament data.
+local Icons=require('icons')
 local Items={}
 Items.__index=Items
 
 function Items.new(mq,hs)
-    return setmetatable({mq=mq or {},hs=hs or {}},Items)
+    local self=setmetatable({mq=mq or {},hs=hs or {}},Items)
+    self.icons=Icons.new(self)
+    return self
 end
 
 local function uint32(n)
@@ -33,7 +36,12 @@ function Items:parse(raw)
             sockets[i]=v.sockets[i]
         end
     end
-    return {id=v.itemID,name=v.itemName,link=raw,sockets=sockets}
+    return {id=v.itemID,name=v.itemName,link=raw,sockets=sockets,ornament=v.ornamentationIconID}
+end
+
+function Items:rememberDisplay(raw,id,name,icon)
+    local row=self:parse(raw)
+    if row and row.id==id and row.name==name then self.icons:learn(row,icon,true) end
 end
 
 function Items:read(text)
@@ -64,10 +72,15 @@ function Items:search(text,inbox,limit)
         if id then return itemId==id end
         return type(name)=='string' and name:lower():find(q,1,true)
     end
-    local function add(raw,name,itemId,source,key)
-        if not raw or (not key and seen[raw]) then return end
+    local function add(raw,name,itemId,source,key,it)
+        if not raw then return end
         local row=self:parse(raw)
         if not row or row.name~=name or row.id~=itemId then return end
+        if it then
+            local ok,n=pcall(function() return it.Icon() end)
+            if ok then self.icons:learn(row,n) end
+        end
+        if not key and seen[raw] then return end
         seen[raw]=true
         row.source,row.key=source,key
         rows[#rows+1]=row
@@ -87,7 +100,7 @@ function Items:search(text,inbox,limit)
         local name=it.Name()
         if not name or (not id and not matches(name)) then return end
         local itemId=it.ID()
-        if not id or id==itemId then add(it.ItemLink('CLICKABLE')(),name,itemId,source) end
+        if not id or id==itemId then add(it.ItemLink('CLICKABLE')(),name,itemId,source,nil,it) end
     end
     -- Optional TLO permissions are independent. Loot slots are one-based
     -- and may have holes after a pickup. RoF2 exposes 34 slots in this window.

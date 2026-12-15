@@ -3,6 +3,7 @@ package.path='addon/?.lua;'..package.path
 local P,E=require('profile'),require('engine')
 local now,who,click,choice,width,draw,receive,bind=0,'Rell',nil,nil,880
 local output,chat,files,fields={}, {}, {}, {}
+local controls={}
 local mq={configDir='sandbox',imgui={}}
 local function noop() end
 function mq.bind(name,f) assert(name=='/bidwatch');bind=f end
@@ -45,6 +46,7 @@ for _,k in ipairs({'StyleVar','StyleColor','Font'}) do
 end
 img.PushChatFont=img.PushFont
 img.BeginGroup,img.EndGroup=img.PushID,img.PopID
+img.PushTextWrapPos,img.PopTextWrapPos=img.PushID,img.PopID
 img.Begin=function() return true,true end
 img.BeginChild=function() depth=depth+1;return true end
 img.EndChild=img.PopID
@@ -59,6 +61,7 @@ function img.Button(k)
     return false
 end
 function img.Checkbox(k,v)
+    controls[k]=true
     if img.Button(k) then return not v,true end
     return v,false
 end
@@ -67,6 +70,7 @@ function img.InputText(k,v)
     if fields[k] then local r=fields[k];fields[k]=nil;return r,true end
     return v,false
 end
+function img.InputTextWithHint(k,_,v) return img.InputText(k,v) end
 function img.InputTextMultiline(_,s) text('%s',s); return s,false end
 function img.SetClipboardText() error('No clipboard capability') end
 function img.BeginCombo(k) return choice and (k==choice[1] or k=='##'..choice[1]) end
@@ -97,6 +101,7 @@ local function start()
     assert(bind and draw and receive)
 end
 local function press(k,config)
+    controls={}
     click,choice,output=k,config,{}
     draw()
     assert(not click,'No button '..tostring(click))
@@ -169,10 +174,9 @@ press()
 bind('review')
 has(press(),'No lots are waiting')
 bind('rules')
-for _,v in ipairs({'Bidding','Channels','Timers','Eligibility','Passing','Profiles'}) do
-    press(nil,{'##section',v})
+for _,v in ipairs({'Bid channels','Timers','Eligibility','Passing','Rule presets','Bids & raises'}) do
+    press('##nav-'..v)
 end
-press(nil,{'##section','Bidding'})
 for _,label in ipairs({'Sealed - first price','Proxy maximum','Open DKP','Percentage DKP',
     'Need / greed','DKP then roll','Hard reserve','Sealed - second price'}) do
     press(nil,{'Method',label})
@@ -182,6 +186,7 @@ bind('officers')
 fields={['Channel name']='LootCouncil',['Local slot (1-10)']='2'}
 press('Save mapping')
 bind('settings')
+press('##nav-Display')
 press('Show senders for other recipients')
 bind('new','Rune')
 press('Open bidding')
@@ -263,6 +268,7 @@ assert(#chat==2)
 bind('rules')
 press('Load simple defaults')
 press('Save rules')
+press('Done')
 press('New lot')
 fields={['Item name']='Moonstone',['Minimum (DKP)']='25',['Minimum raise (DKP)']='10',['Time (seconds)']='40'}
 press(nil,{'Bid channel','group'})
@@ -298,6 +304,7 @@ frame(1200)
 assert(files[filename..'-v2.lua'].db.lots[6].rules.method=='open')
 width=341
 bind('settings')
+press(nil,{'##section','Character'})
 press('Practice tour')
 has(press(),'Pick an item')
 press('Skip tour')
@@ -318,13 +325,29 @@ has(press(),'1 in review')
 press('Return to live')
 has(press(),'60 DKP')
 bind('officers')
+press(nil,{'##section','Officer sync'})
+press()
+assert(not controls['Two-officer review'])
+press('Choose officer channel')
+has(press(),'UNROLLED ITEMS')
+bind('rules')
+press(nil,{'Method','Sealed - first price'})
+press('Two-officer review')
+press(nil,{'Method','Open roll'})
+press()
+assert(not controls['Two-officer review'])
+press(nil,{'Method','Sealed - first price'})
+press('Two-officer review')
+press('Set up officers')
 fields={Lead='Shale',['Second officer']='Nara'}
-press('Require two independent tell records and approvals')
 has(press(),'Pair method   /   Sealed - first price')
-press('Save pair & draft rules')
+press('Save rules')
 bind('new','Blanket')
 press('Two-officer review')
 has(press(),'Private tells')
+press(nil,{'Lot method','Fixed cost'})
+press()
+assert(not controls['Two-officer review'])
 frame(1100)
 local pair=files['sandbox/shale-'..require('chat').digest('test')..'-v2.lua'].db.rules
 assert(pair.dual and pair.method=='first' and pair.channels.tell and #chat==2)
@@ -334,6 +357,22 @@ who='Thane'; frame(1100)
 local bridge,localLine
 function hs.ui_function(k,f) assert(k=='joined_channels');bridge=f end
 function hs.chat(line) localLine=line end
+local images,iconClick=0,false
+function mq.CreateTexture(file)
+    assert(file=='uifiles/default/dragitem1.dds')
+    return {size={x=256,y=256},GetTextureID=function() return 'game' end}
+end
+function img.DrawImage(tex,_,_,_,_,u,v)
+    assert(tex=='game' and u==0 and v==80/256)
+    images=images+1
+end
+function img.IsItemHovered() return iconClick end
+function img.IsMouseHoveringRect() return iconClick end
+function img.IsItemClicked(button)
+    assert(button==0)
+    iconClick=false
+    return true
+end
 start()
 press('Skip tour')
 assert(bridge({[4]='OfficerTalk',[6]='RaidLoot',[9]='Winners'}))
@@ -342,11 +381,24 @@ has(press(),'Joined channels update automatically')
 press('Use for officers')
 has(press(),'officertalk   (officers)')
 receive("Nara tells OfficerTalk:4, '"..raw.."'")
+bind('unrolled')
+assert(bridge({[4]='OfficerTalk',[6]='RaidLoot',[9]='Winners'},true))
+iconClick=true
+press()
+assert(not iconClick and images==0 and not localLine)
+local slots={[4]='OfficerTalk',[6]='RaidLoot',[9]='Winners'}
+assert(bridge(slots,true)==raw:sub(2,-2))
+assert(bridge(slots,true,{{id=42,name='Ring of Ice',icon=502}})==true)
+press()
+frame(110)
+press()
+assert(images==1 and bridge(slots,false)==true)
 bind('rules')
-press(nil,{'##section','Triggers'})
+press(nil,{'##section','Trigger words'})
 fields={['Bid word']='!Offer',['Pass word']='Drop'}
 press()
-has(press(),'!offer 1 50 MT   /   !drop 1')
+has(press(),'!offer 1 50 MT')
+has(press(),'!drop 1')
 press('Save rules')
 bind('new')
 fields={['Item name']='ring'}
@@ -354,7 +406,9 @@ press()
 frame(210)
 has(press(),'Unrolled   /   #42')
 press('Use Ring of Ice')
+images=0
 press('Show link')
+assert(images>0)
 assert(localLine=='Bidwatch   '..raw and #chat==2)
 press(nil,{'Bid channel','raidloot'})
 press('Open bidding')
@@ -371,6 +425,9 @@ has(press(),'No eligible bids')
 receive("Mira tells RaidLoot:6, 'OFFER 1 50 MT'")
 press('Close & review')
 press('Verify Mira');press('Award');press('Confirm Award')
+images=0
+press()
+assert(images>0)
 press(nil,{'Results channel','winners'})
 press('Post 1 award to winners')
 press('Confirm Post 1 award to winners')
@@ -390,6 +447,7 @@ has(press(),'Enter an item')
 frame(1100)
 local state=files['sandbox/thane-'..require('chat').digest('test')..'-v2.lua']
 assert(state.db.ledger[1].link==raw and state.db.lots[2].link==raw and not state.db.lots[3])
+assert(state.db.ledger[1].icon==502 and state.db.lots[2].icon==502 and state.inbox[1].icon==502)
 assert(not next(state.p.slots) and state.p.officerChannel=='officertalk')
 bind('bid')
 receive("Rell tells RaidLoot:6, 'Bidwatch #12 | first | 60s | tell Rell and Nara | !dkp 12 20 Main (or MT / Alt) / !fold 12 | "..raw.."'")
@@ -429,6 +487,7 @@ press('##pick2')
 has(press(),'Ring of Ice')
 press('\u{f017}  Timers##page6')
 has(press(),'Bids leave the deadline fixed.')
+press('Done')
 press('\u{f1d8}  Discord##page10')
 has(press(),'Discord report')
 press('New lot##head')
@@ -437,5 +496,101 @@ has(press(),'Simple bidding')
 width=360
 bind('mini')
 has(press(),'Ring of Ice')
+assert(#chat==8)
+-- Settings use a dedicated window. Changing personal preferences should
+-- neither apply edited auction defaults nor discard an unfinished lot.
+width=950
+local path='sandbox/thane-'..require('chat').digest('test')..'-v2.lua'
+local function persisted()
+    frame(1120)
+    return files[path]
+end
+bind('new',raw)
+fields={['Minimum / cost']='55'}
+press()
+press('Settings##head')
+has(press(),'DEFAULT LAYOUT')
+fields={findSetting='quiet'}
+local filtered=press()
+has(filtered,'Timers')
+assert(not filtered:find('Rule presets',1,true))
+press('##nav-Timers')
+fields={['Hard stop (0 = none)']='90'}
+press('Save rules')
+assert(persisted().db.rules.hard==90)
+fields={['Hard stop (0 = none)']='0'}
+press('Save rules')
+assert(persisted().db.rules.hard==0)
+press('Rolling deadline')
+fields={['Opening time (s)']='80',['Quiet period (s)']='12',['Hard stop (0 = none)']='100',
+    ['Seconds left (comma separated)']='20.0,10,5',['Manual extension button (seconds)']='23'}
+has(press(),'Unsaved rules')
+press('##nav-Display')
+press('##accent-Mint')
+press('##nav-Layout')
+press('##view-board')
+press(nil,{'Board columns','4'})
+press('##nav-Bids & alerts')
+press('Confirm bids and revisions')
+local edited=persisted()
+assert(edited.p.theme=='Mint' and edited.p.view=='board' and edited.p.columns==4 and edited.p.confirmBids)
+assert(edited.p.extension==23 and edited.db.rules.duration==60 and edited.db.rules.quiet==0)
+press('Done')
+has(press(),'Ring of Ice')
+press('Timing')
+fields={['Quiet period']='9',['Hard stop']='120'}
+press()
+press('Channels')
+fields={['Bid word']='buy',['Pass word']='skip'}
+press()
+press('Queue')
+has(press(),'Ring of Ice')
+local queued=persisted().orders[1]
+assert(queued.link==raw and queued.rules.min==55 and queued.rules.quiet==9 and queued.rules.bidWord=='buy')
+bind('rules')
+press('##nav-Timers')
+has(press(),'12s without a valid bid')
+press('Save rules')
+local after=persisted()
+assert(after.db.rules.duration==80 and after.db.rules.quiet==12 and after.db.rules.warnings[1]==20)
+assert(P.decode(P.encode(after.db.rules)).warnings[1]==20)
+assert(after.db.lots[2].rules.duration==60 and after.orders[1].rules.quiet==9)
+press('Fixed deadline')
+press('Revert')
+has(press(),'12s without a valid bid')
+press('##nav-Trigger words')
+fields={['Pass word']='offer'}
+press('Save rules')
+has(press(),'different')
+press('Revert')
+has(press(),'!drop 1')
+press('##nav-Bid channels')
+assert(bridge({[4]='OfficerTalk',[6]='RaidLoot',[9]='General',[7]='Winners'}))
+press('general')
+press(nil,{'Source','general'})
+press('Add channel override')
+assert(bridge({[4]='OfficerTalk',[6]='RaidLoot',[7]='Winners'}))
+press('general (unavailable)')
+press('Use global rules')
+press('Save rules')
+local savedRules=persisted().db.rules
+assert(not savedRules.routes.general and not savedRules.channels.general and savedRules.channels.raid)
+press('##nav-Officer sync')
+press('##nav-Inbox')
+has(press(),'NO PENDING REQUESTS')
+press('##nav-Activity')
+has(press(),'RECENT ACTIVITY')
+press('##nav-Character')
+fields={['Public HTTPS address']='https://example.org/dkp'}
+press('Save site address')
+assert(persisted().p.dkpSite=='https://example.org/dkp')
+fields={findSetting='no-such-section'}
+has(press(),'No matching settings')
+press('x##clear')
+press('##nav-Layout')
+width=322
+press(nil,{'##section','Timers'})
+has(press(),'12s without a valid bid')
+press('Done')
 assert(#chat==8)
 print('host: tour, bids, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')

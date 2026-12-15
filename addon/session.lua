@@ -10,6 +10,15 @@ local function bounded(t,v,max)
     t[#t+1]=v
 end
 
+local function itemIcons(s,restore)
+    local icons=s.items and s.items.icons
+    if not icons then return end
+    icons:transfer(s.db.ledger,restore)
+    icons:transfer(s.db.lots,restore)
+    icons:transfer(s.orders,restore)
+    icons:transfer(s.inbox,restore)
+end
+
 function S.new(name,now,saved,services)
     local self=setmetatable({
         items=services and services.items, watch=services and services.watch,
@@ -31,6 +40,7 @@ function S.new(name,now,saved,services)
             if saved[k]~=nil then self[k]=saved[k] end
         end
         self.db.rules=assert(E.validate(self.db.rules))
+        if self.p.extension<1 or self.p.extension>86400 or self.p.extension%1~=0 then self.p.extension=15 end
         -- A disconnected monitor may have missed a tell or withdrawal. Never
         -- resume accepting bids or preserve an approval across this gap.
         for _,l in pairs(self.db.lots) do
@@ -42,6 +52,7 @@ function S.new(name,now,saved,services)
             end
         end
         self.db.pending={}
+        itemIcons(self,true)
     end
     self.visible=self.p.autoOpen
     if P.views[self.p.start] then self.p.view=self.p.start end
@@ -51,6 +62,7 @@ function S.new(name,now,saved,services)
 end
 
 function S:save()
+    itemIcons(self,false)
     return {version=2,inbox=self.inbox,nextDrop=self.nextDrop,db=self.db,p=self.p,night=self.night,orders=self.orders,profiles=self.profiles,
         favorites=self.favorites,audit=self.audit,selected=self.selected}
 end
@@ -575,7 +587,7 @@ function S:officer(msg)
         local status={from=msg.sender,code=data.text,match=data.text==code,untilTime=self.now+90,token=data.token}
         if data.kind=='check' then
             self.reply=status
-            self.message='Sync check from '..msg.sender..'. Review and reply in Officers.'
+            self.message='Sync check from '..msg.sender..'. Reply in Settings > Inbox.'
         elseif self.ping and self.ping.untilTime>self.now and self.ping.token==data.token and self.ping.code==code then
             self.checked,self.ping=status,nil
             self.message=status.match and 'Officer rules matched.' or 'Different officer rules. Check settings.'
@@ -601,13 +613,13 @@ function S:officer(msg)
         if data.kind=='report' and C.digest(data.text)==data.token then
             if data.text:find('[%z\1-\9\11-\31\127]') or C.hasWebhook(data.text) then return end
             self.sharedReport={from=msg.sender,text=data.text}
-            self.message='Public report received. Check Officers before exporting.'
+            self.message='Public report received. Check Settings > Inbox before exporting.'
         elseif data.kind=='rules' and C.digest(data.text)==data.token then
             local r=P.decode(data.text)
             if not r then self.message='Incompatible officer rules. Check both versions.'; return end
             if peer(self.name,r)~=sender then return end
             self.proposal={rules=r,from=msg.sender,base=P.encode(self.db.rules),diff=P.diff(self.db.rules,r)}
-            self.message='New proposal. Review it in Officers.'
+            self.message='New proposal. Review it in Settings > Inbox.'
         elseif data.kind=='lot' and id and id>=1 and id<=999999999 and id%1==0 then
             local code,policy,item=data.text:match('^(%x+) (%S+) (.+)$')
             if not code or #code~=8 or #item>1024 or self.db.lots[id] then return end
@@ -622,7 +634,7 @@ function S:officer(msg)
             if not r or not r.dual or r.lead:lower()~=sender or peer(self.name,r)~=sender then return end
             if not self.invites[id] and #P.keys(self.invites)>=50 then return end
             self.invites[id]={code=code,item=item,link=ref and ref.link,id=id,from=msg.sender,rules=r}
-            self.message='Check the lot invitation in Officers.'
+            self.message='Check the lot invitation in Settings > Inbox.'
         end
     end
 end

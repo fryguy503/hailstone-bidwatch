@@ -1,4 +1,4 @@
--- Original Bidwatch pixel art shared by the three auction views.
+-- Original category artwork for samples and items without available game art.
 local I=require('ImGui')
 local art={
     crown={
@@ -151,7 +151,18 @@ local function iconFor(name)
     if n:find('codex') or n:find('book') or n:find('tome') then return icons.book end
     return icons.gem
 end
-return function(name,x,y,size)
+return function(name,x,y,size,image)
+    if image and I.DrawImage then
+        -- The host may replace a cached GPU texture between frames.
+        local ok,tex=pcall(image.texture.GetTextureID,image.texture)
+        if ok and tex then
+            local inset=math.max(1,math.floor((size-40)/2))
+            I.DrawRectFilled(x,y,x+size,y+size,.065,.069,.085,1,5)
+            I.DrawImage(tex,x+inset,y+inset,x+size-inset,y+size-inset,image.u0,image.v0,image.u1,image.v1)
+            I.DrawRect(x,y,x+size,y+size,1,.92,.74,.35,5)
+            return
+        end
+    end
     local icon=iconFor(name)
     local b=icon.base
     local step=size/24

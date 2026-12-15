@@ -45,15 +45,24 @@ check(watch,'stale')
 
 -- Exercise both actual pack adapters with the documented revision/snapshot
 -- shape. Ordinary chat traffic never supplies membership or channel numbers.
-local function packTest(pack)
+local function packTest(pack,withDisplays)
     local watch,receive=connect()
     local revision,rows=1,{{id=15,index=0,name='Raid'},{id=20,index=9,name='Loot'},
         {id=20,index=3,name='RaidBids'},{id=20,index=2,name='Invalid:discard'}}
     local draw,requested,last,opened
     local calls=0
+    local displays,reads,remembered={},0,nil
     local env=setmetatable({
         hs={UI={
-            Supports=function(k,v) assert(k=='chat' and (v=='ManagerState' or v=='Link')); return true end,
+            Supports=function(k,v)
+                if k=='inventory' then return withDisplays and v=='DisplayItemData' end
+                assert(k=='chat' and (v=='ManagerState' or v=='Link')); return true
+            end,
+            inventory=withDisplays and {DisplayItemData=function(i)
+                assert(i>=1 and i<=6)
+                reads=reads+1
+                return displays[i]
+            end},
             chat={Link=function(slot,message,data)
                 assert(slot==1 and message==27)
                 opened=data
@@ -63,9 +72,9 @@ local function packTest(pack)
             end},
             plugins={Get=function(owner)
                 assert(owner=='script:bidwatch')
-                return {joined_channels=function(t,canInspect)
+                return {joined_channels=function(t,canInspect,changed)
                     last=t; calls=calls+1
-                    return receive(t,canInspect)
+                    return receive(t,canInspect,changed)
                 end}
             end}
         }},
@@ -87,13 +96,42 @@ local function packTest(pack)
     local items=require('items').new({ParseItemLink=function(tag)
         if tag==raw then return {itemID=42,itemName='Ring'} end
     end})
+    function items:rememberDisplay(tag,id,name,icon)
+        assert(tag==raw and id==42 and name=='Ring' and not remembered)
+        remembered=icon
+    end
+    displays[2]={id=42,name='Ring',icon=530}
+    assert(reads==0)
     assert(not opened and not watch:inspect(items,raw..raw))
     assert(watch:inspect(items,raw))
     now=now+0.5; draw()
     assert(opened==raw:sub(2,-2))
     opened=nil
+    displays[1],displays[2]=displays[2],{id=42,name='Other',icon=531}
+    displays[3]={id=43,name='Ring',icon=532}
     now=now+0.5; draw()
-    assert(not opened)
+    assert(not opened and not remembered)
+    displays[6]={id=42,name='Ring',icon=533}
+    now=now+0.5; draw()
+    assert(remembered==(withDisplays and 533 or nil))
+    local done=reads
+    now=now+0.5; draw()
+    assert(reads==done)
+    remembered=nil
+    assert(watch:inspect(items,raw))
+    now=now+0.5; draw()
+    assert(opened==raw:sub(2,-2))
+    opened=nil
+    displays[4]={id=42,name='Ring',icon=534}
+    now=now+10; draw()
+    assert(not opened and not remembered)
+    assert(watch:inspect(items,raw))
+    now=now+0.5; draw()
+    assert(opened==raw:sub(2,-2))
+    opened=nil
+    displays[4],displays[5]={id=42,name='Ring',icon=535},{id=42,name='Ring',icon=536}
+    now=now+0.5; draw()
+    assert(not remembered and not watch.request)
     assert(watch:inspect(items,raw))
     now=now+2; draw()
     assert(not opened)
@@ -113,8 +151,59 @@ local function packTest(pack)
     assert(not draw)
 end
 
-packTest('modern')
-packTest('gamepad')
+for _,pack in ipairs({'modern','gamepad'}) do
+    packTest(pack,true)
+    packTest(pack,false)
+end
+
+-- Native displays report the ID and name, but omit the full variant tag.
+-- An earlier inspection may finish after another item's window opens.
+do
+    local watch,pulse=connect()
+    local a='\x1200002A'..('0'):rep(50)..'Ring\x12'
+    local b='\x1200002A'..('0'):rep(49)..'1Ring\x12'
+    local c='\x1200002B'..('0'):rep(50)..'Ring\x12'
+    local items=require('items').new({ParseItemLink=function(tag)
+        return {itemID=tag==c and 43 or 42,itemName='Ring'}
+    end})
+    local learned={}
+    function items:rememberDisplay(tag,id,name,icon)
+        assert(id==(tag==c and 43 or 42) and name=='Ring')
+        learned[tag]=icon
+    end
+    local function open(tag)
+        assert(watch:inspect(items,tag))
+        now=now+0.5
+        assert(pulse({},true,{})==tag:sub(2,-2))
+    end
+    local function display(id,icon)
+        now=now+0.5
+        pulse({},true,{{id=id,name='Ring',icon=icon}})
+    end
+    assert(pulse({},true))
+    open(a)
+    local start=now
+    open(c)
+    display(43,533)
+    assert(learned[c]==533)
+    open(b)
+    display(42,511)
+    display(42,522)
+    assert(not learned[a] and not learned[b])
+    now=start+10
+    assert(pulse({},true))
+    open(b)
+    display(42,522)
+    assert(learned[b]==522)
+    open(a)
+    display(42,511)
+    assert(learned[a]==511)
+    -- Replacing a queued click before it reached the native API is safe.
+    assert(watch:inspect(items,a))
+    open(b)
+    display(42,524)
+    assert(learned[b]==524)
+end
 
 -- A queued command is addressed by channel name. Re-resolve its current
 -- slot when draining it, even when a previous manual slot is still saved.
@@ -146,4 +235,4 @@ do
     assert(sync({[4]='Loot'}))
     assert(s:line("Mira tells Loot:4, '!pass 1'"))
 end
-print('channels: pack snapshots, remaps, heartbeats, disconnects and manual fallback passed')
+print('channels: pack snapshots, inspections, remaps, heartbeats, disconnects and manual fallback passed')

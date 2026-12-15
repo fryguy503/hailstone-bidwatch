@@ -146,7 +146,8 @@ function E.validate(raw)
             if not integer(i,1,12) or not integer(v,0,86400) then return nil,"Invalid warnings" end
             count,last=count+1,math.max(last,i)
             if v>0 and not seen[v] then
-                r.warnings[#r.warnings+1]=v
+                -- Officer sync expects whole seconds even if a user typed 20.0.
+                r.warnings[#r.warnings+1]=math.tointeger(v)
                 seen[v]=true
             end
         end

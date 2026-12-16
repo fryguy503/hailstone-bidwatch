@@ -2,7 +2,6 @@
 import argparse
 from hashlib import sha256
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -10,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 REPO = 'fryguy503/hailstone-bidwatch'
 SCRIPT = f'Bidwatch-{VERSION}.zip'
 REPORT = f'Bidwatch-Report-{VERSION}.zip'
@@ -79,7 +78,8 @@ def main():
             (package / name).write_bytes(data)
         subprocess.run([
             sys.executable, str(maker), '--name', 'Bidwatch', '--kind', 'script',
-            '--version', VERSION, '--caps', 'read,commands,chat,events,ui',
+            '--version', VERSION, '--min-client', '0.7.5-beta',
+            '--caps', 'read,commands,chat,events,ui',
             '--author', 'Fryguy', '--required-tlos', 'none',
             '--suggested-tlos', 'Corpse,Me,FindItem,FindItemBank',
             '--autoload', '--notes', f'https://github.com/{REPO}/releases/tag/v{VERSION}',
@@ -93,7 +93,6 @@ def main():
     helper = report_files()
     write_zip(out / REPORT, helper)
     check_zip(out / REPORT, helper)
-    shutil.copyfile(manifest, ROOT / MANIFEST)
     if not args.out:
         write_zip(out / f'Bidwatch-{VERSION}-local-kit.zip',
                   {SCRIPT: (out / SCRIPT).read_bytes(), MANIFEST: manifest.read_bytes(), **helper})

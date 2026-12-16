@@ -50,7 +50,7 @@ local function packTest(pack,withDisplays)
     local revision,rows=1,{{id=15,index=0,name='Raid'},{id=20,index=9,name='Loot'},
         {id=20,index=3,name='RaidBids'},{id=20,index=2,name='Invalid:discard'}}
     local draw,requested,last,opened
-    local calls=0
+    local calls,snapshot=0,nil
     local displays,reads,remembered={},0,nil
     local env=setmetatable({
         hs={UI={
@@ -66,9 +66,12 @@ local function packTest(pack,withDisplays)
             chat={Link=function(slot,message,data)
                 assert(slot==1 and message==27)
                 opened=data
-            end, ManagerState=function(old)
+            end, ManagerState=function(old,into)
+                assert(type(into)=='table' and (not snapshot or snapshot==into))
+                snapshot=into
                 if old==revision then return revision end
-                return revision,{channels=rows,windows={{name='Unrelated'}}}
+                into.channels,into.windows=rows,{{name='Unrelated'}}
+                return revision,into
             end},
             plugins={Get=function(owner)
                 assert(owner=='script:bidwatch')
@@ -145,8 +148,13 @@ local function packTest(pack,withDisplays)
     check(watch,'stale')
     draw()
     check(watch,'live')
+    -- No client global alias exists in current Hailstone.
+    assert(env.eq==nil)
     env.hs.UI.Supports=function() return false end
     draw=nil
+    assert(loadfile(file,'t',env))()
+    assert(not draw)
+    env.hs=false
     assert(loadfile(file,'t',env))()
     assert(not draw)
 end

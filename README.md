@@ -2,13 +2,13 @@
 
 Run concurrent loot auctions on Hailstone. Switch between Auction desk, Multi-lot board and Raid mini without interrupting active bids or timers. Each character keeps its own layout.
 
-**[Get Bidwatch 1.1.1](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.1)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
+**[Get Bidwatch 1.1.2](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.2)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
 
 A raid leader can run the whole auction. Bidders can join using ordinary chat messages. The optional bidder window prepares bids and withdrawals. Your guild keeps its existing DKP site and officers confirm eligibility.
 
 ## Try it
 
-1. On Hailstone’s login screen, open **Add-ons → Find add-ons**. In **Install from a link**, paste `fryguy503/hailstone-bidwatch` and choose **Look**. Check the signed Bidwatch card and install. The signing public key is `c53a3cbf5a41621762b22011ec3f5098967f4c2b7688763aab44c928f969b07f`.
+1. Use Hailstone 0.7.5-beta or later for the built-in LuaFileSystem module. On Hailstone’s login screen, open **Add-ons → Find add-ons**. In **Install from a link**, paste `fryguy503/hailstone-bidwatch` and choose **Look**. Check the signed Bidwatch card and install. The signing public key is `c53a3cbf5a41621762b22011ec3f5098967f4c2b7688763aab44c928f969b07f`.
 2. Leave **Enabled** on under **My add-ons**. Bidwatch starts when your server permits it. It requests read, commands, events, chat and UI. Use `/bidwatch` to show or hide it. For manual installs under `scripts/lua/Bidwatch/`, keep both UI folders beside `init.lua` and run `/lua run Bidwatch`.
 3. On a new character, follow the three-step practice auction or choose **Skip tour**. Open the sample Crown of Starlight, close bidding, then verify Kestrel's MT declaration or exclude it. Confirm the sample award to see who wins. The example has its own bids, clock and ledger. It sends no messages and records no real awards. Finish or skip once per character. Replay it from **Settings → Character → Practice tour** or with `/bidwatch tour`. Any real lots keep running during practice.
 4. To auction a real item, choose **New lot**, start typing the item name, select a match with **Use**, then choose **Open bidding**. For a linked drop, choose **Unrolled → Bid setup**. New characters start with open raid bidding, a 20 DKP minimum, a 5 DKP minimum raise and 60 seconds on a fixed clock. The highest eligible offer pays its bid, including a sole bidder. The simple form lets you change the channel, minimum, raise and duration for this item. Its announcement destination follows the bid channel.
@@ -178,7 +178,7 @@ Public reports omit losing offers. Formats include Discord, plain text, player t
 
 For a shared destination, the officer with the webhook keeps it private. Other officers can send a public report to the officer channel for review, up to 4,096 bytes per report. The owner verifies it under **Settings → Inbox**, chooses **Export received report**, and decides whether to post. No webhook URL travels through Bidwatch. The script does not provide a hosted invitation service.
 
-Download and extract [Bidwatch-Report-1.1.1.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.1/Bidwatch-Report-1.1.1.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
+Download and extract [Bidwatch-Report-1.1.2.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.2/Bidwatch-Report-1.1.2.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
 
 ```text
 python tools/report.py path/to/character-report.lua
@@ -211,6 +211,8 @@ python -B tests/report.py
 python -B tools/package.py ../hailstone-client/tools/make_addon.py
 ```
 
+Both UI packs use the Hailstone `hs.UI` catalog and reuse the Chat Window Manager snapshot between channel updates.
+
 The script tests use synthetic chat, controlled time and a simulated host. The packager validates the archive and writes the unsigned manifest. It does not sign, upload, install or activate the add-on. For a guild rehearsal, open two lots on different channels. Verify that bids and withdrawals reach the correct item, check channel remapping, inspect a socketed item and confirm its links in the opening and award messages. Check settings sync, server policy, raid range checks, zoning and delivery to a test Discord channel.
 
-For release builds, sign the generated manifest outside the repository with Hailstone's signing tool. Use `python -B tools/verify_release.py --help` for the signed installation checks.
+For release builds, sign the generated manifest in the release folder with Hailstone's signing tool. Sign the repository manifest separately with the same key, using the versioned release URL for the package. Use `python -B tools/verify_release.py --help` for the signed installation checks.

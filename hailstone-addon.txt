@@ -1,12 +1,15 @@
 hailstone-addon 1
 name Bidwatch
 kind script
-version 1.1.1
+version 1.1.2
 autoload 1
+min_client 0.7.5-beta
 author Fryguy
 description Raid loot, DKP auctions, independent officer review and player bids.
 caps read,commands,chat,events,ui
 required_tlos none
 suggested_tlos Corpse,Me,FindItem,FindItemBank
-notes https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.1
-package any 80759 3ae197e8cbffbe2144a3b8b90fa0d4dd6e9b983023bd4a1f649f33da0f90fcab Bidwatch-1.1.1.zip
+notes https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.2
+package any 80789 509411fe963297e06392bc509b309720ec7e51a780be3e936bbdec1e59bbb944 https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.2/Bidwatch-1.1.2.zip
+key c53a3cbf5a41621762b22011ec3f5098967f4c2b7688763aab44c928f969b07f
+signature 31f393766081c4366cfa0b24edd2c3f7094a060c37294395ed5e676521b47a520ab0d79d9bf0ba8b8f921afbee7b2649b26edd1e76c30635b9a87c155ff69607

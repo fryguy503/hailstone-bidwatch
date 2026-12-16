@@ -28,7 +28,11 @@ def main():
     subprocess.run([args.signer, 'verify', args.public_key, manifest], check=True)
     metadata = manifest.read_text(encoding='utf-8').splitlines()
     template = (ROOT / MANIFEST).read_text(encoding='utf-8').splitlines()
-    expected = {f'version {VERSION}', 'name Bidwatch', 'kind script', 'autoload 1',
+    if template[-1].startswith('signature '):
+        subprocess.run([args.signer, 'verify', args.public_key, ROOT / MANIFEST], check=True)
+        url = f'https://github.com/{REPO}/releases/download/v{VERSION}/{SCRIPT}'
+        template = [line.replace(url, SCRIPT) if line.startswith('package ') else line for line in template[:-2]]
+    expected = {f'version {VERSION}', 'min_client 0.7.5-beta', 'name Bidwatch', 'kind script', 'autoload 1',
                 'caps read,commands,chat,events,ui', package_line(archive)}
     if metadata[:-2] != template or metadata[-2] != f'key {args.public_key}' or not expected.issubset(template):
         raise SystemExit('Signed manifest differs from the checkout, package or pinned key')

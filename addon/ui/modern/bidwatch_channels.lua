@@ -1,6 +1,6 @@
 -- The Modern and Gamepad packs load separate add-on folders. Keep these
 -- adapters identical. Watch item displays only after a requested inspection.
-local api=hs.UI
+local api=hs and hs.UI
 if not (api and api.Supports and api.Supports('chat','ManagerState')
     and api.plugins and api.plugins.Get and ui.Clock and ui.RedrawIn) then return end
 
@@ -26,10 +26,11 @@ local function newDisplays()
 end
 
 local revision,slots,notify
+local snapshot={}
 local nextPulse=0
 ui.window('Bidwatch channel discovery',function()
     local now=ui.Clock()
-    local rev,state=api.chat.ManagerState(revision or -1)
+    local rev,state=api.chat.ManagerState(revision or -1,snapshot)
     if state and state.channels then
         -- ChatManagerState uses channel 20 with a zero-based joined index.
         revision,slots=rev,{}

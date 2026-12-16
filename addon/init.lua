@@ -58,12 +58,17 @@ local function save()
     if not ok then s.dirty=true; s.message='Save failed. '..tostring(why) end
 end
 
+-- The script can stop before the next autosave. Save each real transition
+-- while the host still accepts writes, including a close from the UI.
+local function setVisible(open)
+    if s.visible==open then return end
+    s.visible,s.dirty=open,true
+    save()
+end
+
 local pages={live='Live',bid='Bid',rules='Rules',ledger='Ledger',officers='Officers',
     review='Review',unrolled='Unrolled',intake='Intake',settings='Settings',new='New lot'}
-local function command(verb,...)
-    verb=(verb or ''):lower()
-    if verb=='' then s.visible=not s.visible; return end
-    s.visible=true
+local function navigate(verb,...)
     if verb=='tour' then panel:startTour(); return end
     if panel.tour and (pages[verb] or verb=='view' or verb=='desk' or verb=='board' or verb=='mini') then
         panel:leaveTour()
@@ -74,7 +79,6 @@ local function command(verb,...)
             panel:leaveTour()
             if s:dequeue(i,true) then panel.sourceFilter='All' end
         else s.message='Choose a valid queue position in New lot.' end
-    elseif verb=='hide' then s.visible=false
     elseif verb=='view' then s:view((... or ''):lower())
     elseif verb=='desk' or verb=='board' or verb=='mini' then s:view(verb)
     elseif pages[verb] then
@@ -82,12 +86,20 @@ local function command(verb,...)
         s.page=pages[verb]
         if verb=='new' then panel:prepare(table.concat({...},' ')) end
         if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil; panel.manualBid=true end
-    elseif verb=='save' then s.dirty=true;save()
     else s.message='Use /bidwatch tour, desk, board, mini, new, start, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
 
-mq.bind('/bidwatch',command)
-mq.imgui.init('Bidwatch',function() panel:render() end)
+mq.bind('/bidwatch',function(verb,...)
+    verb=(verb or ''):lower()
+    if verb=='' then return setVisible(not s.visible) end
+    if verb=='hide' then return setVisible(false) end
+    if verb=='save' then s.dirty=true; return save() end
+    navigate(verb,...)
+    setVisible(true)
+end)
+mq.imgui.init('Bidwatch',function()
+    if s.visible then setVisible(panel:render()) end
+end)
 mq.event('BidwatchIncoming','#*#',function(line)
     s.now=now()
     s:line(line,locate,mq.ExtractLinks,mq.ParseItemLink)

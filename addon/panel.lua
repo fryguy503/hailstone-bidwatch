@@ -1294,7 +1294,6 @@ end
 
 function UI:render()
     local s=self.s
-    if not s.visible then return end
     local view=P.view(s.p,s.live)
     local layout=self.tour and 'tour' or (view=='desk' and (not s.p.simple or #s.ids>1) and 'wide' or view)
     if layout=='mini' and not s.p.simple then layout='paired' end
@@ -1313,8 +1312,7 @@ function UI:render()
     I.SetNextWindowPos(math.max(0,(io.width-w)/2),math.max(0,(io.height-h)*.21),ImGuiCond.FirstUseEver)
     I.SetNextWindowSize(w,tour and 0 or h,tour and ImGuiCond.Always or ImGuiCond.FirstUseEver)
     I.SetNextWindowSizeConstraints(340,240,math.max(340,io.width),math.max(240,io.height-20))
-    local visible
-    s.visible,visible=I.Begin('Bidwatch###Bidwatch-'..layout,true,flags)
+    local open,visible=I.Begin('Bidwatch###Bidwatch-'..layout,true,flags)
     if visible then
         I.PushFont(3,15)
         local width=I.GetContentRegionAvail()
@@ -1322,7 +1320,7 @@ function UI:render()
         if configuring then
             Settings.draw(self,width)
         elseif V.brand(tour,tour and tour.step==4,tools,not tour and function() self:settings('Settings') end) then
-            if tour then self:leaveTour() else s.visible=false end
+            if tour then self:leaveTour() else open=false end
         elseif tour then
             I.PushID('practice')
             self:walkthrough()
@@ -1335,6 +1333,7 @@ function UI:render()
     end
     I.End()
     V.pop()
+    return open
 end
 
 function UI:body(view,width)

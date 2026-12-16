@@ -24,7 +24,7 @@ function P.preferences(existing)
         compactAt=0, boardAt=0, columns=3, alert=10, extension=15, focusNew=false, simple=not existing,
         tourDone=existing or false, announce=false, officerChannel='', slots={}, outChannel=existing and 'tell' or 'raid',
         receiver='', witness='', tag='Main', quickStep=5, label='Raid night',
-        format='Discord', detail=false, sessionOnly=true, autoOpen=true,
+        format='Discord', detail=false, sessionOnly=true, launch='last',
         confirmBids=false, confirmPass=true, pinnedOnly=false, showIncoming=true, quick=true,
         lastAward=true, showRules=true, alertNew=false, autoCollect=true, pairOnly=false, skipDuplicates=false
     }

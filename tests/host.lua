@@ -319,8 +319,11 @@ who='Shale';now=0;start()
 has(press(),'Ready for the next drop')
 bind('new','Opal'); press('Open bidding')
 bind('tour'); press('Open practice bidding')
+bind('hide')
 receive("Mira tells the raid, '!bid 1 60'")
 frame(61000)
+assert(press()=='')
+bind()
 has(press(),'1 in review')
 press('Return to live')
 has(press(),'60 DKP')
@@ -593,4 +596,81 @@ press(nil,{'##section','Timers'})
 has(press(),'12s without a valid bid')
 press('Done')
 assert(#chat==8)
-print('host: tour, bids, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')
+
+-- Relaunch immediately, before another timer tick or a clean shutdown.
+-- A real close must survive, while ImGui skipping the content must not hide it.
+do
+    local world='Test'
+    function hs.server() return {world=world} end
+    local function launch(character,server)
+        who,world,now,width=character or 'Vale',server or 'Test',0,880
+        start()
+        return press()
+    end
+    local function hidden()
+        assert(launch()=='','Bidwatch reopened on restart')
+    end
+    has(launch(),'Your first auction')
+    press('Skip tour')
+    press('x##hide')
+    hidden()
+    bind('save')
+    assert(press()=='')
+    hidden()
+    bind()
+    has(launch(),'Ready for the next drop')
+    bind()
+    hidden()
+    bind('settings')
+    has(press(),'DEFAULT LAYOUT')
+    has(launch(),'Ready for the next drop')
+    bind('hide')
+    hidden()
+    has(launch('Vale','Second'),'Your first auction')
+    has(launch('Pine'),'Your first auction')
+    hidden()
+    bind('live')
+    local begin=img.Begin
+    img.Begin=function() return true,false end
+    press()
+    img.Begin=begin
+    has(launch(),'Ready for the next drop')
+    img.Begin=function() return false,false end
+    press()
+    img.Begin=begin
+    hidden()
+
+    -- Closing before completing practice should not mark it complete.
+    has(launch('Pine'),'Your first auction')
+    bind('hide')
+    assert(launch('Pine')=='')
+    bind()
+    has(press(),'Your first auction')
+
+    hidden()
+    bind('settings')
+    press(nil,{'Window on launch','Always open'})
+    press('Done')
+    press('x##hide')
+    has(launch(),'Ready for the next drop')
+    bind('settings')
+    press(nil,{'Window on launch','Always hidden'})
+    frame(1100)
+    hidden()
+    bind('settings')
+    press(nil,{'Window on launch','Remember last state'})
+    frame(1100)
+    has(launch(),'Ready for the next drop')
+    press('x##hide')
+    hidden()
+
+    -- A failed immediate save is retried by the existing autosave loop.
+    bind()
+    local pickle=mq.pickle
+    mq.pickle=function() error('temporarily unavailable') end
+    bind('hide')
+    mq.pickle=pickle
+    frame(1100)
+    hidden()
+end
+print('host: tour, window restoration, bids, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')

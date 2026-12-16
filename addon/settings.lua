@@ -6,7 +6,7 @@ local personal,rules,officers=require('personal_settings'),require('rule_setting
 local Settings={}
 local groups={
     {page='Settings',name='Personal',draw=personal,
-        {'Layout','Layout','\u{f009}','Choose your base view and when to switch layouts.','interface desk simple board mini columns startup login sort lot order auto window'},
+        {'Layout','Layout','\u{f009}','Choose your base view and when to switch layouts.','interface desk simple board mini columns startup login sort lot order auto window on launch show open hidden remember last state visibility'},
         {'Display','Display','\u{f06e}','Choose the details you want to see while bidding.','color accent theme spacing density countdown timer bar sender visibility hide closed channel counts award'},
         {'Alerts','Bids & alerts','\u{f0f3}','Customize bidder shortcuts, confirmations and local alerts.','quick step increment incoming notify pass warnings pinned focus'},
         {'Character','Character','\u{f007}','Manage personal presets and your guild reference.','presets lead monitor bidder dkp site link https practice tour restore reset defaults'}},

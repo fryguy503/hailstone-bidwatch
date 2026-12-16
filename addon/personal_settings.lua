@@ -5,9 +5,10 @@ local P,C=require('profile'),require('chat')
 local layouts={'desk','board','mini'}
 local tones={'Gold','Ice','Mint','Rose'}
 local atLogin={last='Last used',desk=P.views.desk,board=P.views.board,mini=P.views.mini}
+local launchModes={last='Remember last state',open='Always open',hidden='Always hidden'}
 local limits={[0]='Off'}
 local defaults={'view','start','theme','density','sort','hideClosed','showSender','showSource','showTimers',
-    'bars','showCounts','compactAt','boardAt','columns','alert','focusNew','simple','quickStep','autoOpen',
+    'bars','showCounts','compactAt','boardAt','columns','alert','focusNew','simple','quickStep','launch',
     'confirmBids','confirmPass','pinnedOnly','quick','showIncoming','alertNew','lastAward','showRules'}
 
 local function layout(ui,change)
@@ -27,13 +28,13 @@ local function layout(ui,change)
         change(F.choose(p,'view','Base view',layouts,P.views))
     end
     F.grid(3,function(i,w)
-        if i==1 then change(F.choose(p,'start','At login',{'last','desk','board','mini'},atLogin,w))
+        if i==1 then change(F.choose(p,'start','Layout at login',{'last','desk','board','mini'},atLogin,w))
         elseif i==2 then change(F.choose(p,'columns','Board columns',{1,2,3,4},nil,w))
         else change(F.choose(p,'sort','Lot order',{'Number','Item','Deadline','Bids'},nil,w)) end
     end,148)
-    F.grid(2,function(i)
+    F.grid(2,function(i,w)
         if i==1 then change(F.check(p,'simple','Simple interface'))
-        else change(F.check(p,'autoOpen','Show window on launch')) end
+        else change(F.choose(p,'launch','Window on launch',{'last','open','hidden'},launchModes,w)) end
     end,202)
 
     F.section('Automatic switching')

@@ -1,6 +1,22 @@
 package.path = "addon/?.lua;" .. package.path
 local S, E, P = require("session"), require("engine"), require("profile")
 
+-- Old profiles stored a startup checkbox, never the last window state.
+-- Existing users should not get a surprise window on the first upgrade.
+do
+    local s=S.new("Rell",0)
+    assert(s.visible)
+    local old=P.clone(s:save())
+    old.visible,old.p.launch,old.p.tourDone=nil,nil,true
+    for _,flag in ipairs({true,false}) do
+        old.p.autoOpen=flag
+        local restored=S.new("Rell",1,P.clone(old))
+        assert(not restored.visible and restored.p.tourDone and restored.p.launch=="last")
+        restored.visible=true
+        assert(S.new("Rell",2,P.clone(restored:save())).visible)
+    end
+end
+
 -- The live extension shortcut stays local, including after loading an
 -- older profile. It is never part of the shared auction rules.
 do

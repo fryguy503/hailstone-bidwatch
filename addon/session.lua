@@ -36,6 +36,14 @@ function S.new(name,now,saved,services)
         for k in pairs(self.p) do
             if type(saved.p[k])==type(self.p[k]) then self.p[k]=saved.p[k] end
         end
+        -- The old autoOpen checkbox defaulted to true even after closing.
+        -- Only a new character or a recorded open window should pop up.
+        if self.p.launch=='open' then self.visible=true
+        elseif self.p.launch=='hidden' then self.visible=false
+        else
+            self.p.launch='last'
+            self.visible=saved.visible==true
+        end
         for _,k in ipairs({'db','night','orders','profiles','favorites','audit','selected','inbox','nextDrop'}) do
             if saved[k]~=nil then self[k]=saved[k] end
         end
@@ -54,7 +62,6 @@ function S.new(name,now,saved,services)
         self.db.pending={}
         itemIcons(self,true)
     end
-    self.visible=self.p.autoOpen
     if P.views[self.p.start] then self.p.view=self.p.start end
     self.draft=P.clone(self.db.rules)
     self:refresh()
@@ -63,7 +70,7 @@ end
 
 function S:save()
     itemIcons(self,false)
-    return {version=2,inbox=self.inbox,nextDrop=self.nextDrop,db=self.db,p=self.p,night=self.night,orders=self.orders,profiles=self.profiles,
+    return {version=2,visible=self.visible,inbox=self.inbox,nextDrop=self.nextDrop,db=self.db,p=self.p,night=self.night,orders=self.orders,profiles=self.profiles,
         favorites=self.favorites,audit=self.audit,selected=self.selected}
 end
 

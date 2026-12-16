@@ -2,7 +2,7 @@
 
 Run concurrent loot auctions on Hailstone. Switch between Auction desk, Multi-lot board and Raid mini without interrupting active bids or timers. Each character keeps its own layout.
 
-**[Get Bidwatch 1.1.0](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.0)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
+**[Get Bidwatch 1.1.1](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.1)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
 
 A raid leader can run the whole auction. Bidders can join using ordinary chat messages. The optional bidder window prepares bids and withdrawals. Your guild keeps its existing DKP site and officers confirm eligibility.
 
@@ -33,7 +33,11 @@ Open **Settings** in the window header. Choose a section in the sidebar or type 
 
 **Auction defaults** and officer names share one draft. You can move between sections while editing. **Save rules** applies the whole draft to future lots. **Revert** discards pending rule changes across all sections. **Done** keeps pending edits for this session only. Open and queued auctions keep their own rules.
 
-Existing characters retain their settings and skip the automatic tour. To switch to simple bidding, choose **Bids & raises → Load simple defaults → Save rules**, then enable **Layout → Simple interface**. A custom method that needs advanced options still opens in full.
+**Window on launch** defaults to **Remember last state**. Bidwatch opens on first use. Close it with **X** or `/bidwatch hide` to keep it hidden next time. Use `/bidwatch` to bring it back. Each character on each server has its own state. Hiding the window keeps auctions running. For a fixed preference, choose **Always open** or **Always hidden** in **Settings → Layout → Window on launch**.
+
+Upgrading from 1.1.0 or earlier? Those versions never recorded the last window state, so existing profiles start hidden once. Type `/bidwatch` to reopen the window. Your saved layouts, auction rules and history carry over.
+
+To switch to simple bidding, choose **Bids & raises → Load simple defaults → Save rules**, then enable **Layout → Simple interface**. A custom method that needs advanced options still opens in full.
 
 ## Personal layouts
 
@@ -174,7 +178,7 @@ Public reports omit losing offers. Formats include Discord, plain text, player t
 
 For a shared destination, the officer with the webhook keeps it private. Other officers can send a public report to the officer channel for review, up to 4,096 bytes per report. The owner verifies it under **Settings → Inbox**, chooses **Export received report**, and decides whether to post. No webhook URL travels through Bidwatch. The script does not provide a hosted invitation service.
 
-Download and extract [Bidwatch-Report-1.1.0.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.0/Bidwatch-Report-1.1.0.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
+Download and extract [Bidwatch-Report-1.1.1.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.1/Bidwatch-Report-1.1.1.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
 
 ```text
 python tools/report.py path/to/character-report.lua

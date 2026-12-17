@@ -23,7 +23,7 @@ function S.new(name,now,saved,services)
     local self=setmetatable({
         items=services and services.items, watch=services and services.watch,
         name=name, now=now, page='Live', visible=true, viewCache={}, draft={}, queue={},
-        audit={}, notices={}, parts={}, compare={}, orders={}, favorites={}, night=1, profiles={},
+        audit={}, notices={}, parts={}, compare={}, orders={}, favorites={}, night=1, profiles={}, restored={},
         ready={}, incoming={}, invitations={}, outgoing={}, inbox={}, invites={}, nextDrop=1, p=P.preferences(saved~=nil), db=E.new(), message='', dirty=false
     }, S)
     if saved then
@@ -55,6 +55,7 @@ function S.new(name,now,saved,services)
             if l.status=='live' then E.close(self.db,l.id,math.max(l.last,now)) end
             if l.status=='review' then
                 l.approvals,l.closed,l.approvedRecord={},now,nil
+                self.restored[l.id]=true
                 self.message='Restored to review. Reconcile missed bids before awarding.'
                 self.dirty=true
             end
@@ -366,8 +367,37 @@ function S:open(item,id,override,key,link)
     return l
 end
 
+-- Chat is processed before the timer tick. Count from the actual close,
+-- never from a delayed tick or a clock reset on profile restore.
+local function watchingLate(s,l)
+    if not s.p.recordLate or s.restored[l.id] then return false end
+    if l.status=='live' and s.now>=l.deadline then s:tick(s.now) end
+    return l.status=='review' and s.now>=l.closed and s.now-l.closed<30
+end
+
+local function recordLate(s,l,b,roll)
+    local key=b.sender:lower()
+    if l.excluded[key] or (roll and (l.bids[key] or l.passed[key])) then return end
+    -- Separate from the decision log so repeats can't evict real bids.
+    l.late=l.late or {}
+    for _,old in ipairs(l.late) do
+        if old.round==l.round and old.sender:lower()==key and
+            (roll or (old.amount==b.amount and old.tag==b.tag and old.char:lower()==b.char:lower())) then return end
+    end
+    local action=roll and 'Late roll' or 'Late bid'
+    bounded(l.late,{sender=b.sender,char=b.char,tag=b.tag,channel=b.channel,amount=b.amount,
+        action=action,round=l.round,delay=s.now-l.closed},100)
+    local msg=('#%d %s   %s (history only)'):format(l.id,b.sender,action)
+    s:log(msg)
+    return s:result(nil,msg)
+end
+
 function S:bid(b)
     local l=self.db.lots[b.id]
+    if l and not b.pass and not b.roll and watchingLate(self,l) then
+        local row=E.checkBid(self.db,l,b)
+        if row then return recordLate(self,l,row) end
+    end
     if not l or l.status~='live' then return self:result(nil,'Unknown or closed lot.') end
     local ok,err
     if b.pass then ok,err=E.pass(self.db,b.id,b,self.now)
@@ -403,6 +433,7 @@ function S:act(action,id,arg)
     if not ok then return self:result(nil,err) end
     local d=self:sourceDrop(l.dropKey)
     if d and action=='cancel' then d.status,d.lot='unrolled',nil end
+    if action=='reopen' or action=='rolloff' then self.restored[id]=nil end
     if d and action=='award' then d.status='awarded' end
     self.compare[id],self.notices[id]=nil,nil
     if action~='extend' then self.ready[id]=nil end
@@ -459,7 +490,7 @@ function S:nightReset()
     self.db.lots,self.favorites,self.orders,self.compare,self.notices={},{},{},{},{}
     self.night,self.reportId=self.night+1,nil
     self.db.night=self.night
-    self.incoming,self.queue={},{}
+    self.incoming,self.queue,self.restored={},{},{}
     self.invitations,self.outgoing,self.roll,self.invites={},{},nil,{}
     self.inbox={}
     self:clearSync()
@@ -798,12 +829,17 @@ function S:line(line,lookup,extract,parse)
     end
     local roll=C.roll(line,self.now)
     if roll and roll.low==0 then
-        local match
+        local match,late,ambiguous
         for _,id in ipairs(self.ids) do
             local l=self.db.lots[id]
-            if l.status=='live' and E.kind(l.rules.method)=='roll' and roll.high==l.rules.rollMax then
-                if match then self.message='Roll range shared by two lots. Enter this roll manually.'; return end
-                match=l
+            if E.kind(l.rules.method)=='roll' and roll.high==l.rules.rollMax then
+                if l.status=='live' and self.now<l.deadline then
+                    if match then self.message='Roll range shared by two lots. Enter this roll manually.'; return end
+                    match=l
+                elseif watchingLate(self,l) then
+                    if late then ambiguous=true end
+                    late=l
+                end
             end
         end
         if match then
@@ -812,12 +848,16 @@ function S:line(line,lookup,extract,parse)
             self.roll={id=match.id,sender=roll.sender,amount=roll.amount}
             bounded(self.incoming,self.roll,100)
             self.message='New roll to verify in Intake.'
+        elseif ambiguous then
+            self.message='Multiple closed lots share this range. Late roll skipped.'
+        elseif late then
+            return recordLate(self,late,roll,true)
         end
         return
     end
     -- Both typed and panel bids arrive here. Never count a queued command
     -- before the client actually echoes it (for instance after leaving raid).
-    local msg=C.parse(line) or self.live>0 and C.selfBid(line,self.name)
+    local msg=C.parse(line) or (self.live>0 or self.p.recordLate) and C.selfBid(line,self.name)
     if not msg then return end
     if msg.slot and msg.slot~=self:slots()[msg.channel] then return end
     local own=msg.sender:lower()==self.name:lower()
@@ -827,10 +867,20 @@ function S:line(line,lookup,extract,parse)
     end
     if self.p.showIncoming and msg.text:match('^Bidwatch #%d+ | ') then return self:opening(msg) end
     local l=self.db.lots[C.commandLot(msg.text)]
-    if not l or (own and (l.status~='live' or not l.rules.channels[msg.channel])) then return end
+    if not l or (own and not l.rules.channels[msg.channel]) then return end
+    if own and l.status~='live' and not watchingLate(self,l) then return end
     local b=C.command(msg.text,l.rules)
     if not b or b.id~=l.id then return end
     if own then
+        -- A remote invitation can reuse a closed local lot number.
+        if l.status~='live' or self.now>=l.deadline then
+            local sent=self.outgoing[l.id]
+            if sent and sent.name and sent.name:lower()~=self.name:lower() and sent.channel==msg.channel then return end
+            -- Withdrawing clears outgoing even if the bid has yet to echo.
+            for _,invite in ipairs(self.invitations) do
+                if invite.id==l.id and invite.channel==msg.channel and invite.untilTime>self.now then return end
+            end
+        end
         -- A second copy (notably a self tell) must not turn an accepted
         -- bid into a decline in the audit log or restart the quiet period.
         local key=self.name:lower()

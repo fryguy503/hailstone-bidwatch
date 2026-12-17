@@ -18,6 +18,12 @@ Automatic chat starts off. To send openings, enabled timer calls and awards, tur
 
 Timer messages identify the item even when several auctions share a channel. For example, `Lot #9 [Frostweave Crown] extended, 118s left` and `Lot #9 [Frostweave Crown] bidding closed`. Countdowns and free-roll calls use the same format. Very long names are shortened and names containing unsafe chat substitutions are omitted.
 
+### Review late bids and rolls
+
+Turn on **Settings → Timers → This character only → Record late bids and rolls** to keep a local record during the first 30 seconds after a manual close or timeout. The setting starts off and takes effect immediately. While the lot is in review, open **Auction desk → History** to see **Late bid** and **Late roll** entries, the round and how many seconds late they arrived. They never change the standings, price, officer approvals or award. Bidwatch sends no announcement for them.
+
+Bid messages must meet the lot’s rules. Passes and duplicate echoes are ignored. A server roll has no lot number, so a matching open lot takes priority in Intake. Bidwatch marks a roll late only when exactly one recently closed lot matches the range. It stays unverified and outside Intake. Reopening, cancelling, awarding or restarting ends collection for that round. Each lot keeps its last 100 late entries until the next raid night.
+
 ## Find a setting
 
 Open **Settings** in the window header. Choose a section in the sidebar or type a word such as `quiet`, `alt` or `duplicate` in **Search settings** to filter the list. Narrow windows use a section picker at the top. At the smallest width, use the picker alone. **Done** returns you to the previous page.
@@ -219,6 +225,7 @@ lua tests/items.lua
 lua tests/icons.lua
 lua tests/officers.lua
 lua tests/session.lua
+lua tests/late.lua
 lua tests/profile.lua
 lua tests/practice.lua
 lua tests/host.lua

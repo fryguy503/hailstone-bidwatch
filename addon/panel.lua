@@ -715,6 +715,24 @@ function UI:openLot()
     if started then self:setItem(''); self.lotId=0; self.plan=nil; self.sourceFilter='All' end
 end
 
+-- Cache the formatted history until the newest entry or sealed state changes.
+local function lateHistory(s,l,private)
+    local cached=s.viewCache.late
+    local latest=l.late[#l.late]
+    if cached and cached.latest==latest and cached.private==private then return cached end
+    cached={latest=latest,private=private}
+    for i=#l.late,1,-1 do
+        local e=l.late[i]
+        local who=e.sender
+        if e.char and e.char~=who then who=who..' for '..e.char end
+        local via=e.tag and e.tag..' via '..e.channel or 'unverified'
+        cached[#cached+1]=('%s   %s   %s   %s   /   Round %d +%.1fs'):format(
+            e.action,who,via,private and 'sealed' or e.amount,e.round,e.delay)
+    end
+    s.viewCache.late=cached
+    return cached
+end
+
 function UI:standings(l,compact,board)
     local s=self.s
     local private=l.status=='live' and (l.rules.dual or E.kind(l.rules.method)=='private')
@@ -723,6 +741,7 @@ function UI:standings(l,compact,board)
     if not compact then
         choose(self,'tab','##standings',{'Standings','History','Lot rules'},nil,146)
         if s.p.showCounts then I.SameLine(); note(n..' active bids') end
+        if l.late then note(#l.late..' late in History (excluded)') end
         if self.tab=='Lot rules' then
             local r=l.rules
             text(hints[r.method])
@@ -733,6 +752,11 @@ function UI:standings(l,compact,board)
             text('Officer policy   '..C.digest(P.encode(r)))
             return
         elseif self.tab=='History' then
+            if l.late then
+                self:heading('Late entries   /   Excluded from results')
+                for _,line in ipairs(lateHistory(s,l,private)) do text(line) end
+                self:heading('Lot activity')
+            end
             for i=#l.log,1,-1 do
                 local e=l.log[i]
                 text(('%s   %s   %s   %s'):format(e.char,e.action,e.tag,private and 'sealed' or e.amount or ''))

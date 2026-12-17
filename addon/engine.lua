@@ -671,9 +671,9 @@ local function log(l,row,action,now)
     if #l.log>512 then table.remove(l.log,1) end
 end
 
-function E.bid(s,id,input,now)
-    local l,err=advance(s,s.lots[id],now)
-    if not l then return nil,err end
+-- Check an offer without changing the clock or standings. A late observation
+-- uses the same rules but must never reach the commit step in E.bid.
+function E.checkBid(s,l,input)
     local row,p=identify(s,l,input,false)
     if not row then return nil,p end
     local key=row.sender:lower()
@@ -692,6 +692,16 @@ function E.bid(s,id,input,now)
     if prev and row.amount==prev.amount and row.tag==prev.tag and row.char:lower()==prev.char:lower() then
         return nil,"Duplicate bid"
     end
+    return row
+end
+
+function E.bid(s,id,input,now)
+    local l,err=advance(s,s.lots[id],now)
+    if not l then return nil,err end
+    local row,why=E.checkBid(s,l,input)
+    if not row then return nil,why end
+    local key,r=row.sender:lower(),l.rules
+    local prev=l.bids[key]
     l.seq=l.seq+1
     row.time,row.seq=now,l.seq
     l.bids[key],l.passed[key],l.excluded[key]=row,nil,nil

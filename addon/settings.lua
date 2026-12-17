@@ -13,7 +13,7 @@ local groups={
     {page='Rules',name='Auction defaults',draw=rules,
         {'Bidding','Bids & raises','\u{f201}','Choose how offers compete and how the winner pays.','method format raise increment minimum cost step tier price revision tie location distance multiples roll limit open dkp simple reserve sealed blind proxy two-officer review'},
         {'Channels','Bid channels','\u{f086}','Choose where bids count and where announcements go.','overrides sources route chat raid guild group location zone range price floor tell mapping'},
-        {'Timers','Timers','\u{f017}','Set the bidding window and countdown calls.','deadline fixed hard quiet duration rolling extend extension seconds announcement chat send warning'},
+        {'Timers','Timers','\u{f017}','Set the bidding window and countdown calls.','deadline fixed hard quiet duration rolling extend extension seconds announcement chat send warning record late bids rolls history'},
         {'Triggers','Trigger words','\u{f120}','Set the chat commands bidders use.','triggers commands bid pass aliases keyword'},
         {'Eligibility','Eligibility','\u{f0c0}','Control priority and who may bid.','main trio mt main alt ma bidding rank tier attendance epgp cap penalty reserve player character bonus priority effort points win limit'},
         {'Passing','Passing','\u{f05e}','Set the withdrawal and re-entry rules.','pass leader lock cutoff rejoin withdraw'},

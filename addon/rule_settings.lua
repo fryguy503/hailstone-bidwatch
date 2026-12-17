@@ -160,6 +160,8 @@ local function timers(ui,r)
     if F.check(s.p,'announce','Send automatic chat messages') then s.dirty=true end
     F.hint(s.p.announce and 'Sending is on for openings, awards and enabled timer calls. This switch takes effect immediately.'
         or 'Sending is off for openings, awards and timer calls. You can still announce manually.')
+    if F.check(s.p,'recordLate','Record late bids and rolls') then s.dirty=true end
+    F.hint('For 30 seconds after close, keep late entries in lot History during review. They cannot win or change the price.')
     if F.number(ui,'extension','Manual extension button (seconds)') then
         if ui.extension>=1 and ui.extension<=86400 then s.p.extension=ui.extension; s.dirty=true end
     end

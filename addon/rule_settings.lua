@@ -5,7 +5,6 @@ local raises={fixed='Fixed amount',percent='Percentage',tiered='Tiered',match='A
 local places={any='Anywhere',raid='Raid member',zone='In zone',range='Within range'}
 local revisions={higher='Higher only',first='First only',latest='Latest offer'}
 local ties={review='Officer review',earliest='Earliest bid',attendance='Attendance'}
-local alts={free='Unrestricted',cap='Maximum bid',penalty='Ranking penalty',disabled='Disabled'}
 local routeFields={'min','step','multiple','raise','place','distance','high','threshold'}
 
 local function pricing(t)
@@ -64,6 +63,7 @@ local function triggers(ui,r)
     if bid then
         F.section('Example for lot 1')
         V.total('Main Trio bid','!'..bid..' 1 50 MT')
+        if E.maEnabled(r) then V.total('Main Alt bid','!'..bid..' 1 50 MA') end
         if r.canPass then V.total('Withdraw','!'..pass..' 1')
         else F.hint('Passing is off. You can enable it in Passing.') end
     else V.text(why,V.gold) end
@@ -168,13 +168,11 @@ end
 
 local function eligibility(ui,r)
     local s=ui.s
-    F.section('Main Trio and alt bids','Players declare Main, MT or Alt on each bid. Officers verify MT, Alt and bids for other recipients at close.')
-    F.grid((r.alt=='cap' or r.alt=='penalty') and 2 or 1,function(i,w)
-        if i==1 then F.choose(r,'alt','Alt bidding',{'free','cap','penalty','disabled'},alts,w)
-        elseif r.alt=='cap' then F.number(r,'cap','Maximum alt offer',w)
-        elseif r.alt=='penalty' then F.number(r,'penalty','Alt ranking penalty (%)',w) end
-    end)
-    F.check(r,'mainFirst','Rank mains ahead of alts')
+    F.section('Bid designations','Main and Main Trio (MT) share priority. Officers verify MT, MA, Alt and bids for another character at close.')
+    F.designations(r)
+    if E.maEnabled(r) then
+        F.hint('Each priority tier has its own minimum raise. A pass or exclusion moves the next eligible bid up.')
+    end
     F.section('Raid limits')
     F.grid(2,function(i,w)
         if i==1 then F.number(r,'attendance','Minimum attendance (%)',w)
@@ -231,8 +229,9 @@ local function profiles(ui)
         V.text(name,V.ink,17)
         F.hint(ui.methods[r.method]..'   /   '..r.duration..'s   /   '..r.output)
         if V.button('Load') then
-            s.draft=P.clone(r)
-            s.message='Loaded as a draft. Review and save to use it.'
+            local draft,why=E.validate(r)
+            if draft then s.draft=draft end
+            s.message=why or 'Loaded as a draft. Review and save to use it.'
         end
         if ui:confirm('remove'..name,'Delete',true) then s.profiles[name]=nil; s.dirty=true end
         I.PopID()

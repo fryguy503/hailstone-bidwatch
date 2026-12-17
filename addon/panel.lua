@@ -34,7 +34,18 @@ local hints={
     dkproll='Open DKP first. If no offers survive, start a separate free roll at review.',
 }
 UI.methods,UI.hints=methods,hints
-local tags={'Main','MT','Alt'}
+local mainTags,altTags,maTags,allTags={'Main','MT'},{'Main','MT','Alt'},{'Main','MT','MA'},{'Main','MT','MA','Alt'}
+local function availableTags(r)
+    if not r then return allTags end
+    if E.maEnabled(r) then return r.alt=='disabled' and maTags or allTags end
+    return r.alt=='disabled' and mainTags or altTags
+end
+
+local function maPolicy(r)
+    if r.ma=='cap' then return 'MA cap '..r.maCap..' DKP' end
+    if r.ma=='penalty' then return 'MA penalty '..r.maPenalty..'%' end
+    return 'MA unrestricted'
+end
 local views={'desk','board','mini'}
 local common={'tell','raid','group','guild','say','auction'}
 local pages={'Live','Unrolled','New lot','Bid','Intake','Review','Rules','Officers','Ledger','Settings'}
@@ -73,8 +84,8 @@ local function field(t,k,label,w)
     if changed then t[k]=val end
     return changed
 end
-local function num(t,k,label)
-    I.SetNextItemWidth(94)
+local function num(t,k,label,width)
+    I.SetNextItemWidth(width or 94)
     local v,changed=I.InputText(label,tostring(t[k] or 0))
     if changed and #v<=9 and v:match('^%d*$') then t[k]=tonumber(v) or 0; return true end
 end
@@ -307,7 +318,7 @@ end
 local function simpleChannel(r)
     if r.method~='open' or r.dual or r.output=='tell' or not r.channels[r.output] or
         next(r.routes) or r.raise~='fixed' or r.multiple~=1 or r.place~='any' or
-        r.quiet~=0 or r.hard~=0 or r.mainFirst or r.alt~='free' or r.attendance~=0 or
+        r.quiet~=0 or r.hard~=0 or r.mainFirst or r.alt~='free' or E.maEnabled(r) or r.attendance~=0 or
         r.winLimit~=0 or r.edits~='higher' or not (r.canPass and r.rejoin and r.leaderPass) or
         r.cutoff~=0 then return end
     for k,on in pairs(r.channels) do if on and k~=r.output then return end end
@@ -335,7 +346,7 @@ function UI:pollItems()
     local s=self.s
     if not s.items then return end
     if s.items.icons and s.items.icons:poll(s.now) then s.dirty=true end
-    if self.tour or not s.visible or s.page~='New lot' or self.link or self.dropKey then return end
+    if self.tour or not s.visible or s.p.minimized or s.page~='New lot' or self.link or self.dropKey then return end
     if self.lookupAt and s.now<self.lookupAt then return end
     if not self.lookupAt and self.foundIn==s.nextDrop and (self.item~='' or s.now<self.refreshAt) then return end
     local query,seq=self.item,s.nextDrop
@@ -543,6 +554,7 @@ function UI:advancedLot(r)
         end)
         F.hint('Send bids to both officers. Set the officer channel in Settings before opening.')
     elseif kind=='private' then F.hint('Private tells') end
+    if I.CollapsingHeader('Bid designations') then F.designations(r) end
     if self.lotId~=0 then F.hint('Queued items receive a number when they start.') end
     return true
 end
@@ -569,11 +581,13 @@ local function lotSummary(ui,r,wide)
         F.hint(hints[r.method])
         V.total('Opening time',r.duration..'s')
         V.total('Quiet period',r.quiet==0 and 'Off' or r.quiet..'s')
+        if E.maEnabled(r) then V.total('Bid priority',F.priority(r)) end
         F.section('Chat')
     end
     if wide or ui.advanced then
         local src=sources(r)
         text('Bids in '..(src~='' and src or 'no channels')..'   /   Calls in '..r.output)
+        if E.maEnabled(r) then F.hint(maPolicy(r)..(wide and '' or '   /   '..F.priority(r))) end
         if next(r.routes) then F.hint('Channel overrides still apply.') end
     end
     if not s.p.announce then F.hint('Automatic chat is off. Announce the item from Live when ready.')
@@ -715,6 +729,7 @@ function UI:standings(l,compact,board)
             text(('Minimum %d   /   %s raise %d   /   %ds + %ds quiet'):format(r.min,r.raise,r.step,r.duration,r.quiet))
             text('Sources   '..table.concat(P.keys(r.channels),', '))
             text('Alts   '..r.alt..'   /   Pass   '..(r.canPass and 'allowed' or 'locked after bidding'))
+            if E.maEnabled(r) then text(maPolicy(r)..'   /   '..F.priority(r)) end
             text('Officer policy   '..C.digest(P.encode(r)))
             return
         elseif self.tab=='History' then
@@ -782,7 +797,10 @@ function UI:detail(l,compact)
             V.text('Min '..r.min..'   /   '..(r.quiet==0 and 'Fixed' or 'Rolling')..' '..r.duration..'s'..
                 (r.quiet>0 and ' + '..r.quiet..'s quiet' or '')..'   /   !'..bid..' '..id..' <amount>'..
                 (r.canPass and '   /   !'..pass..' '..id or ''),V.dim,14)
-            if s.p.showRules then V.text('Officer review for MT and Alt   /   Alt policy   '..r.alt,V.gold,14) end
+            if s.p.showRules then
+                local priority=E.maEnabled(r) and F.priority(r)..'   /   '..maPolicy(r) or 'Officer review for MT and Alt'
+                V.text(priority..'   /   Alt policy   '..r.alt,V.gold,14)
+            end
         end
     end
     if r.dual and l.status=='live' then
@@ -811,11 +829,13 @@ function UI:detail(l,compact)
         if not r.dual or s.name:lower()==r.lead:lower() then
             if self:confirm('call'..id..'/'..l.round,'Announce in '..r.output,wide) then s:call(id) end
         end
-        if wide or I.GetContentRegionAvail()>=320 then I.SameLine() end
-        V.alignRight(79)
-        if V.button('Bid','primary',79) then
-            self:fillLot(l)
-            s.page='Bid'
+        if E.kind(r.method)~='roll' then
+            if wide or I.GetContentRegionAvail()>=320 then I.SameLine() end
+            V.alignRight(79)
+            if V.button('Bid','primary',79) then
+                self:fillLot(l)
+                s.page='Bid'
+            end
         end
     elseif l.status=='review' then
         if I.CollapsingHeader('Exclude an ineligible bid') then
@@ -919,11 +939,31 @@ end
 
 -- The wide mini layout keeps the officer's selection separate from a
 -- bidder's outgoing form. Only an explicit selection changes its destination.
+local function exceedsCap(r,tag,amount)
+    if amount and r.method~='platinum' then
+        local cap=tag=='MA' and r.ma=='cap' and r.maCap or tag=='Alt' and r.alt=='cap' and r.cap
+        if cap and amount>cap then return cap end
+    end
+end
+
+local function suggestedOffer(s,l)
+    local floor=E.nextOffer(l,s.p.outChannel,s.name,s.p.tag)
+    if exceedsCap(l.rules,s.p.tag,floor) then return 0 end
+    return floor or l.rules.min
+end
+
 function UI:fillLot(l)
     local s,r=self.s,l.rules
-    self.number,self.invitation,self.manualBid=l.id,nil,nil
-    s.p.outChannel=P.keys(r.channels)[1]
-    self.amount=E.nextOffer(l,s.p.outChannel,s.name,s.p.tag) or r.min
+    self.number,self.invitation,self.manualBid,self.char=l.id,nil,nil,''
+    local mine=l.bids[s.name:lower()]
+    if mine then
+        s.p.outChannel,s.p.tag=mine.channel,mine.tag
+        if mine.char:lower()~=s.name:lower() then self.char=mine.char end
+    else
+        s.p.outChannel=P.keys(r.channels)[1]
+    end
+    self.amount=suggestedOffer(s,l)
+    self.suggested=self.amount
     if s.p.outChannel=='tell' then
         s.p.receiver=r.dual and r.lead or s.name
         s.p.witness=r.dual and r.second or ''
@@ -1061,6 +1101,8 @@ function UI:bid(embedded)
             self:smallItem(v.item,v.link,30)
             if btn('Fill##invite'..i) then
                 self.number,self.amount,self.invitation=v.id,v.amount,v
+                self.char,self.suggested,self.manualBid='',v.amount,nil
+                p.tag='Main'
                 p.outChannel,p.receiver,p.witness=v.channel,v.first,v.second
                 s.dirty=true
             end
@@ -1075,15 +1117,23 @@ function UI:bid(embedded)
         self:cardItem(self.invitation.item,'Lot #'..self.invitation.id..'  /  '..self.invitation.channel..'  /  '..self.invitation.name,self.invitation.link)
     elseif lot then
         self:cardItem(lot.item,'Lot #'..lot.id..'  /  '..sources(lot.rules)..'  /  '..remaining(lot,s),lot.link)
-        V.text('Monitoring this lot? Use Intake to record your own entry. Your outgoing chat is ignored.',V.dim,13)
     end
     local half=math.floor((I.GetContentRegionAvail()-9)/2)
-    inputGroup('Lot number',half,false,function()
-        if num(self,'number','##Announced lot number') then self.invitation=nil;self.manualBid=true end
+    inputGroup('Lot number',half,false,function(size)
+        if num(self,'number','##Announced lot number',size) then self.invitation,self.suggested,self.manualBid=nil,nil,true end
     end)
     inputGroup('Bid channel',half,true,function(size)
         if choose(p,'outChannel','##Bid channel',channels(s),nil,size) then s.dirty=true; self.invitation=nil end
     end)
+    local policy=s:bidRules(self.number,self.invitation)
+    lot=s.db.lots[self.number]
+    if self.invitation or not lot or lot.status~='live' then lot=nil end
+    if lot and E.kind(lot.rules.method)=='roll' then
+        V.text('Roll in game with /random 0 '..lot.rules.rollMax,V.gold)
+        F.hint('Check the server result and confirm the declaration in Intake.')
+        if btn('Open Intake') then s.selected,s.page=lot.id,'Intake' end
+        return
+    end
     if p.outChannel=='tell' then
         if field(p,'receiver','Lead officer') then s.dirty=true end
         if field(p,'witness','Second officer (optional)') then s.dirty=true end
@@ -1091,38 +1141,82 @@ function UI:bid(embedded)
     inputGroup('Your offer',half,false,function()
         I.SetNextItemWidth(half)
         local value,changed=I.InputText('##Your offer',self.amount==0 and '' or tostring(self.amount))
-        if changed and #value<=9 and value:match('^%d*$') then self.amount=tonumber(value) or 0; self.manualBid=true end
+        if changed and #value<=9 and value:match('^%d*$') then self.amount=tonumber(value) or 0; self.manualBid=true; self.suggested=nil end
     end)
     inputGroup('Designation',half,true,function(size)
-        if choose(p,'tag','##Designation in message',tags,nil,size) then s.dirty=true end
+        if choose(p,'tag','##Designation in message',availableTags(policy.id==self.number and policy),nil,size) then
+            s.dirty=true
+            if lot and self.suggested==self.amount then
+                self.amount=suggestedOffer(s,lot)
+                self.suggested=self.amount
+            elseif self.invitation and self.suggested==self.amount and E.kind(self.invitation.method)=='public' then
+                -- Announcements quote the Main floor only. Other tiers can be much lower.
+                self.amount=(p.tag=='MA' or p.tag=='Alt') and 0 or self.invitation.amount
+                self.suggested=self.amount
+            end
+        end
     end)
-    field(self,'char','For character (blank = self)',wide and half or 114)
+    inputGroup('For character (blank = self)',wide and half or I.GetContentRegionAvail(),false,function(size)
+        field(self,'char','##For character (blank = self)',size)
+    end)
     if p.quick then
         for i,step in ipairs({-p.quickStep,p.quickStep,p.quickStep*2}) do
-            if btn(('%+d'):format(step),i>1) then self.amount=math.max(1,self.amount+step) end
+            if btn(('%+d'):format(step),i>1) then self.amount=math.max(1,self.amount+step); self.suggested=nil end
         end
     end
-    V.text('Check DKP on your guild site. Officers verify MT and Alt.',V.dim,14)
+    if lot and lot.rules.channels[p.outChannel] and E.kind(lot.rules.method)=='public' then
+        local cache=s.viewCache.nextOffer
+        if not cache or cache.id~=lot.id or cache.channel~=p.outChannel or cache.tag~=p.tag then
+            cache={id=lot.id,channel=p.outChannel,tag=p.tag,floor=E.nextOffer(lot,p.outChannel,s.name,p.tag)}
+            s.viewCache.nextOffer=cache
+        end
+        local floor,r=cache.floor,lot.rules
+        local cap=exceedsCap(r,p.tag,floor)
+        if cap then
+            F.hint('The next '..p.tag..' bid of '..floor..' exceeds the '..cap..' DKP cap.')
+        elseif floor and V.button('Use next '..p.tag..' bid   '..floor,'quiet') then
+            self.amount,self.suggested=floor,floor
+        end
+    end
+    V.text('Check DKP on your guild site. Officers verify declared characters.',V.dim,14)
     if p.dkpSite~='' then I.InputText('##site',p.dkpSite,ImGuiInputTextFlags.ReadOnly) end
-    local policy=s:bidRules(self.number,self.invitation)
     local command,err=C.compose(self.number,self.amount,p.tag,self.char,policy)
     local dest=p.outChannel=='tell' and p.witness~='' and {p.receiver,p.witness} or {p.receiver}
+    local direct=lot and lot.rules.channels.tell and p.outChannel=='tell' and not lot.rules.dual
+        and p.witness=='' and p.receiver:lower()==s.name:lower()
     I.Separator()
-    if command then
+    if direct then
+        V.text('Record directly for '..s.name..'. No tell will be sent.',V.gold,14)
+        if not command then text(err) end
+    elseif command then
         for _,who in ipairs(dest) do
             local line,why=C.send(p.outChannel,command,who,s:slots()[p.outChannel])
             V.text(line or why,V.gold)
         end
+        if lot and p.outChannel~='tell' and lot.rules.channels[p.outChannel] then
+            F.hint('Bidwatch checks your bid when it appears in '..p.outChannel..' chat. Check the standings after sending.')
+        elseif lot and lot.rules.dual then
+            F.hint('Verify both receipts. If the server blocks your own tell, use Intake to record your copy.')
+        end
     else text(err) end
-    local label=#dest==2 and 'Bid to both' or 'Send bid'
+    local function submit(pass)
+        if direct then
+            local raid,zone,distance=self.host.locate(s.name)
+            s:bid({id=lot.id,channel='tell',sender=s.name,amount=self.amount,tag=p.tag,char=self.char,
+                inRaid=raid,inZone=zone,distance=distance,pass=pass})
+        elseif pass then s:submit(self.number,nil,nil,nil,p.outChannel,p.receiver,p.witness,self.invitation)
+        else s:submit(self.number,self.amount,p.tag,self.char,p.outChannel,p.receiver,p.witness,self.invitation) end
+    end
+    local label=direct and 'Record my bid' or #dest==2 and 'Bid to both' or 'Send bid'
     local key=table.concat({command or '',p.outChannel,p.receiver,p.witness},' ')
     if (p.confirmBids and self:confirm(key,label)) or (not p.confirmBids and V.button(label,'primary',131,36)) then
-        if command then s:submit(self.number,self.amount,p.tag,self.char,p.outChannel,p.receiver,p.witness,self.invitation)
+        if command then submit(false)
         else s.message=err end
     end
-    if (p.confirmPass and self:confirm('pass'..self.number..key,'Pass',true)) or
-        (not p.confirmPass and btn('Pass',true)) then
-        s:submit(self.number,nil,nil,nil,p.outChannel,p.receiver,p.witness,self.invitation)
+    local passLabel=direct and 'Record my pass' or 'Pass'
+    if (p.confirmPass and self:confirm('pass'..self.number..key,passLabel,true)) or
+        (not p.confirmPass and btn(passLabel,true)) then
+        submit(true)
     end
     if next(s.outgoing) then self:heading('Sent this session   /   Check receipts in chat') end
     for _,id in ipairs(P.keys(s.outgoing)) do
@@ -1133,7 +1227,7 @@ function UI:bid(embedded)
         if self:confirm('sent'..id..b.text,'Withdraw #'..id) then s:withdraw(id) end
         I.PopID()
     end
-    text('Pass withdraws the current offer, subject to the lot rules. Verify both tells in chat.')
+    text('Pass withdraws the current offer, subject to the lot rules.'..(#dest==2 and ' Verify both tells in chat.' or ''))
 end
 
 function UI:intake()
@@ -1157,8 +1251,9 @@ function UI:intake()
     if not l.rules.channels[self.channel] then self.channel=P.keys(l.rules.channels)[1] end
     choose(self,'channel','Received via',P.keys(l.rules.channels))
     field(self,'sender','Sender')
+    if btn('Use my name',I.GetContentRegionAvail()>=390) then self.sender,self.char=s.name,'' end
     field(self,'char','Recipient (blank = sender)')
-    choose(self,'tag','Declared as',tags)
+    choose(self,'tag','Declared as',availableTags(l.rules))
     num(self,'amount',roll and 'Verified roll' or 'Offer')
     local function record(pass)
         local raid,zone,dist=self.host.locate(self.sender)
@@ -1286,14 +1381,57 @@ function UI:layoutBar(view)
         if V.button(P.views[key],view==key and 'selected' or 'tab') then s:view(key) end
     end
     I.SameLine()
-    V.alignRight(242)
+    V.alignRight(284)
     if V.button('Settings##head',nil,88) then self:settings('Settings') end
     I.SameLine()
     if V.button('New lot##head','primary',99) and s.page~='New lot' then self:prepare('') end
 end
 
+-- A separate ImGui window remembers the bar's position without moving or
+-- resizing the page underneath. Keep the page's form and selection intact.
+function UI:strip()
+    local s=self.s
+    local io=I.GetIO()
+    local w=math.min(530,io.width-16)
+    V.push(s.p.theme)
+    I.PushStyleVar(ImGuiStyleVar.WindowPadding,11,10)
+    I.SetNextWindowPos((io.width-w)/2,math.min(68,io.height-54),ImGuiCond.FirstUseEver)
+    I.SetNextWindowSize(w,54,ImGuiCond.Always)
+    local flags=ImGuiWindowFlags
+    local open,visible=I.Begin('Bidwatch###Bidwatch-minimized',true,
+        flags.NoTitleBar | flags.NoResize | flags.NoScrollbar | flags.NoScrollWithMouse)
+    local restore=false
+    if visible then
+        -- refresh() resets the view cache on each auction change. Countdown
+        -- ticks alone need neither a sort nor a scan of the night's lots.
+        local cache=s.viewCache
+        if not cache.reviews then
+            local nextLot,reviews=nil,0
+            for _,id in ipairs(s.ids) do
+                local l=s.db.lots[id]
+                if l.status=='live' and (not nextLot or l.deadline<nextLot.deadline or
+                    (l.deadline==nextLot.deadline and id<nextLot.id)) then
+                    nextLot=l
+                elseif l.status=='review' then reviews=reviews+1 end
+            end
+            cache.nextLot,cache.reviews=nextLot,reviews
+        end
+        local l=cache.nextLot
+        I.PushFont(3,15)
+        local hide,expand=V.strip(s,l,cache.reviews,l and self:image(l.item,l.link))
+        I.PopFont()
+        if hide then open=false end
+        restore=expand
+    end
+    I.End()
+    I.PopStyleVar()
+    V.pop()
+    return open,not restore
+end
+
 function UI:render()
     local s=self.s
+    if s.p.minimized then return self:strip() end
     local view=P.view(s.p,s.live)
     local layout=self.tour and 'tour' or (view=='desk' and (not s.p.simple or #s.ids>1) and 'wide' or view)
     if layout=='mini' and not s.p.simple then layout='paired' end
@@ -1313,27 +1451,32 @@ function UI:render()
     I.SetNextWindowSize(w,tour and 0 or h,tour and ImGuiCond.Always or ImGuiCond.FirstUseEver)
     I.SetNextWindowSizeConstraints(340,240,math.max(340,io.width),math.max(240,io.height-20))
     local open,visible=I.Begin('Bidwatch###Bidwatch-'..layout,true,flags)
+    local minimize=false
     if visible then
         I.PushFont(3,15)
         local width=I.GetContentRegionAvail()
         local tools=not tour and not s.p.simple and width>=885 and function() self:layoutBar(view) end
         if configuring then
-            Settings.draw(self,width)
-        elseif V.brand(tour,tour and tour.step==4,tools,not tour and function() self:settings('Settings') end) then
-            if tour then self:leaveTour() else open=false end
-        elseif tour then
-            I.PushID('practice')
-            self:walkthrough()
-            I.PopID()
+            minimize=Settings.draw(self,width)
         else
-            self:navigation(view,width)
-            if not Settings.is(s.page) then self:body(view,width) end
+            local exit
+            exit,minimize=V.brand(tour,tour and tour.step==4,tools,not tour and function() self:settings('Settings') end)
+            if exit then
+                if tour then self:leaveTour() else open=false end
+            elseif tour then
+                I.PushID('practice')
+                self:walkthrough()
+                I.PopID()
+            else
+                self:navigation(view,width)
+                if not Settings.is(s.page) then self:body(view,width) end
+            end
         end
         I.PopFont()
     end
     I.End()
     V.pop()
-    return open
+    return open,minimize
 end
 
 function UI:body(view,width)

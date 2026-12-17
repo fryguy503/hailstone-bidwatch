@@ -28,6 +28,10 @@ local outgoing = {
     tell = "/tell", raid = "/rsay", group = "/gsay",
     guild = "/guildsay", say = "/say", auction = "/auction",
 }
+local echoes = {
+    ["tell your raid"] = "raid", ["tell your party"] = "group",
+    ["say to your guild"] = "guild", say = "say", auction = "auction",
+}
 
 local function named(channel)
     return #channel <= 63 and channel:match("^[a-z][a-z0-9_%-]*$") and not outgoing[channel]
@@ -45,6 +49,28 @@ function C.parse(line)
         if slot > 10 or not named(channel) then return end
     end
     return {sender = who, channel = channel, slot = slot, text = body}
+end
+
+-- Keep the local echo path out of the incoming invitation and officer parsers.
+-- Hailstone echoes ordinary chat locally. Joined channels (6722) and tells
+-- (1400) come back from the server. A tell to someone else is not our bid.
+function C.selfBid(line, me)
+    if type(line)~="string" or line:sub(1,4)~="You " or not plain(line,2047) or not name(me) then return end
+    local verb, body = line:match("^You ([^,]+), +'(.+)'$")
+    if not verb then return end
+    local channel, slot = echoes[verb]
+    if not channel then
+        local target = verb:match("^told ([A-Za-z]+)$")
+        if target and target:lower()==me:lower() then
+            channel = "tell"
+        else
+            local room, n = verb:match("^tell ([A-Za-z][A-Za-z0-9_%-]*):([1-9]%d?)$")
+            if not room then return end
+            channel, slot = room:lower(), tonumber(n)
+            if slot>10 or not named(channel) then return end
+        end
+    end
+    return {sender=me, channel=channel, slot=slot, text=body}
 end
 
 -- keepLinks preserves 0x12-delimited tags. Only look for item suggestions
@@ -113,7 +139,7 @@ function C.send(channel, text, target, slot)
     return cmd .. " " .. text
 end
 
-local tags = {mt = "MT", main = "Main", alt = "Alt"}
+local tags = {mt = "MT", main = "Main", ma = "MA", alt = "Alt"}
 local function tag(s)
     return type(s) == "string" and tags[s:lower()] or nil
 end
@@ -124,11 +150,14 @@ function C.compose(id, amount, designation, char, rules)
     local bid, pass, why = C.words(rules)
     if not bid then return nil, why end
     -- Bidders can have their own unrelated default rules. Only apply
-    -- restrictions from the selected invitation or its withdrawal shortcut.
+    -- restrictions from a live local lot, invitation or its withdrawal shortcut.
     if rules and rules.id==id then
         if rules.canPass==false and amount==nil then return nil, "Withdrawals are disabled for this lot." end
         if amount and rules.alt=="disabled" and tag(designation)=="Alt" then
             return nil, "Alt bidding is disabled for this lot."
+        end
+        if amount and (not rules.ma or rules.ma=="disabled") and tag(designation)=="MA" then
+            return nil, "Main Alt bidding is disabled for this lot."
         end
     end
     if amount == nil then return "!" .. pass .. " " .. id end
@@ -137,7 +166,7 @@ function C.compose(id, amount, designation, char, rules)
     local text = "!" .. bid .. " " .. id .. " " .. amount
     if designation ~= nil and designation ~= "" then
         local t = tag(designation)
-        if not t then return nil, "Choose MT, Main or Alt" end
+        if not t then return nil, "Choose Main, MT, MA or Alt" end
         text = text .. " " .. t
     end
     if char ~= nil and char ~= "" then

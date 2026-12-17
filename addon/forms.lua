@@ -101,6 +101,40 @@ function F.review(r)
     if F.check(r,'dual','Two-officer review') and r.dual then r.channels={tell=true} end
 end
 
+local modes={'disabled','free','cap','penalty'}
+local policies={free='Unrestricted',cap='Maximum bid',penalty='Ranking penalty',disabled='Disabled'}
+local priorities={middle='Between Main and Alt',main='Same as Main',alt='Same as Alt'}
+
+function F.priority(r)
+    local ma,alt=E.maEnabled(r),r.alt~='disabled'
+    local split=r.mainFirst or r.method=='plusone'
+    if ma and r.maPriority=='middle' then return alt and 'Main / MT > MA > Alt' or 'Main / MT > MA' end
+    if not split then return 'All eligible bids together' end
+    if ma and r.maPriority=='alt' then return alt and 'Main / MT > MA / Alt' or 'Main / MT > MA' end
+    if not alt then return 'All eligible bids together' end
+    return ma and 'Main / MT / MA > Alt' or 'Main / MT > Alt'
+end
+
+-- The saved defaults and one-lot overrides use identical declaration rules.
+function F.designations(r)
+    local bounded=r.ma=='cap' or r.ma=='penalty'
+    F.grid(bounded and 3 or E.maEnabled(r) and 2 or 1,function(i,w)
+        if i==1 then F.choose(r,'ma','Main Alt (MA) bidding',modes,policies,w)
+        elseif i==2 then F.choose(r,'maPriority','MA priority',{'middle','main','alt'},priorities,w)
+        elseif r.ma=='cap' then F.number(r,'maCap','Maximum MA offer',w)
+        elseif r.ma=='penalty' then F.number(r,'maPenalty','MA ranking penalty (%)',w) end
+    end,192)
+    F.grid((r.alt=='cap' or r.alt=='penalty') and 2 or 1,function(i,w)
+        if i==1 then F.choose(r,'alt','Alt bidding',modes,policies,w)
+        elseif r.alt=='cap' then F.number(r,'cap','Maximum alt offer',w)
+        elseif r.alt=='penalty' then F.number(r,'penalty','Alt ranking penalty (%)',w) end
+    end)
+    if r.method~='plusone' and not (E.maEnabled(r) and r.maPriority=='middle') then
+        F.check(r,'mainFirst','Rank mains ahead of alts')
+    end
+    V.total('Bid priority',F.priority(r))
+end
+
 -- An officer may have left a channel since these rules were saved. Keep
 -- that channel visible until they remove it from this draft or rejoin.
 function F.sources(selected,list)

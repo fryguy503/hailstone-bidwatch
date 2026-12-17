@@ -25,12 +25,12 @@ function hs.player() return {name=who} end
 function hs.server() return {world='Test'} end
 function hs.raid() return {active=true,count=1,name={'Mira'},flags={16},distance={32}} end
 local img={}
-ImGuiCond={FirstUseEver=4}
+ImGuiCond={Always=1,FirstUseEver=4}
 ImGuiInputTextFlags={ReadOnly=1}
 local depth=0
 ImGuiStyleVar=setmetatable({},{__index=function(_,key) return key end})
 ImGuiCol=ImGuiStyleVar
-ImGuiWindowFlags={NoTitleBar=1,AlwaysAutoResize=64}
+ImGuiWindowFlags={NoTitleBar=1,NoResize=2,NoScrollbar=8,NoScrollWithMouse=16,AlwaysAutoResize=64}
 function img.GetIO() return {width=1440,height=900} end
 function img.GetCursorScreenPos() return 20,15 end
 function img.GetCursorPosX() return 20 end
@@ -673,4 +673,134 @@ do
     frame(1100)
     hidden()
 end
-print('host: tour, window restoration, bids, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')
+-- The minimized bar is a visible state independent of the Raid mini layout.
+do
+    who,now,width='Oak',0,508
+    local config='sandbox/oak-'..require('chat').digest('test')..'-v2.lua'
+    start()
+    press('Skip tour')
+    bind('board')
+    press('##minimize')
+    local saved=files[config]
+    assert(saved.visible and saved.p.minimized and saved.p.view=='board')
+    has(press(),'No live auctions')
+    press()
+    assert(files[config]==saved,'Redrawing the bar should not write the profile')
+    start()
+    has(press(),'No live auctions')
+    press('##restore')
+    assert(files[config].p.view=='board' and not files[config].p.minimized)
+    bind('new','Band of Echoes')
+    press('Open bidding')
+    bind('new','Frostweave Crown')
+    fields={['Time (seconds)']='8'}
+    press('Open bidding')
+    bind('new','Moonstone')
+    fields={['Minimum (DKP)']='45'}
+    press('##minimize')
+    local drawText,urgent=img.DrawText,nil
+    function img.DrawText(x,y,r,g,b,a,label,px)
+        if label:match('^%d+:%d%d$') then urgent=r>g end
+        drawText(x,y,r,g,b,a,label,px)
+    end
+    local bar=press()
+    has(bar,'2 live')
+    has(bar,'Lot #2')
+    has(bar,'Frostweave Crown')
+    has(bar,'00:08')
+    assert(urgent==true)
+    receive("Nara tells the raid, '!bid 2 55 Main'")
+    frame(9000)
+    bar=press()
+    has(bar,'1 live')
+    has(bar,'Lot #1')
+    has(bar,'Band of Echoes')
+    has(bar,'00:51')
+    assert(urgent==false)
+    img.DrawText=drawText
+    assert(files[config].db.lots[2].bids.nara.amount==55)
+    press('##restore')
+    press('Open bidding')
+    bind('save')
+    local third=files[config].db.lots[3]
+    assert(third.item=='Moonstone' and third.rules.min==45)
+    bind('minimize')
+    width=298
+    frame(61000)
+    has(press(),'3 in review')
+    press('x##hide')
+    assert(press()=='' and not files[config].visible)
+    start()
+    assert(press()=='')
+    width=930
+    bind('minimize')
+    bind('settings')
+    has(press(),'DEFAULT LAYOUT')
+    press('##nav-Timers')
+    press('##minimize')
+    has(press(),'3 in review')
+    bind('restore')
+    has(press(),'Opening time (s)')
+    press('##nav-Layout')
+    press(nil,{'Window on launch','Always open'})
+    bind('minimize')
+    start()
+    assert(not files[config].p.minimized and files[config].visible)
+    bind('settings')
+    press(nil,{'Window on launch','Always hidden'})
+    bind('minimize')
+    start()
+    assert(press()=='')
+    bind('mini')
+    bind('save')
+    assert(files[config].p.view=='mini' and not files[config].p.minimized)
+end
+do
+    who,now,width='Cedar',0,940
+    local path='sandbox/cedar-'..require('chat').digest('test')..'-v2.lua'
+    start()
+    press('Skip tour')
+    bind('rules')
+    press('##nav-Eligibility')
+    press(nil,{'Main Alt (MA) bidding','Maximum bid'})
+    fields={['Maximum MA offer']='80'}
+    press('Save rules')
+    bind('new','Crown')
+    press('Open bidding')
+    bind('minimize')
+    receive("You tell your raid, '!bid 1 35 MA for Lark'")
+    bind('bid','1')
+    has(press(),'/rsay !bid 1 40 MA for Lark')
+    press('Send bid')
+    frame(1100)
+    assert(chat[#chat]=='/rsay !bid 1 40 MA for Lark')
+    receive("You tell your raid, '!bid 1 40 MA for Lark'")
+    bind('save')
+    local lot=files[path].db.lots[1]
+    assert(lot.rules.maCap==80 and #lot.log==2 and lot.bids.cedar.tag=='MA')
+    receive("You tell your raid, '!bid 1 80 MA for Lark'")
+    bind('bid','1')
+    has(press(),'exceeds the 80 DKP cap')
+    receive("You tell your raid, '!pass 1'")
+    assert(not press():find('Sent this session',1,true))
+    receive("Rell tells the raid, 'Bidwatch #7 | open | 60s | raid | !bid 7 205 Main (or MT / MA / Alt) | Gem'")
+    press('Fill##invite1')
+    has(press(),'/rsay !bid 7 205 Main')
+    press(nil,{'Designation in message','MA'})
+    has(press(),'Enter a positive whole bid')
+    fields={['Your offer']='35'}
+    has(press(),'/rsay !bid 7 35 MA')
+    bind('new','Rune')
+    press(nil,{'Lot method','Sealed - first price'})
+    press('Open bidding')
+    bind('bid','2')
+    local count=#chat
+    press('Record my bid')
+    bind('save')
+    assert(files[path].db.lots[2].bids.cedar)
+    press('Record my pass')
+    press('Confirm Record my pass')
+    bind('save')
+    assert(files[path].db.lots[2].passed.cedar and #chat==count)
+end
+print('host: tour, window restoration, minimized auctions, auctioneer bids, Main Alt, views, linked suggestions, dynamic channels, custom triggers, review and reports passed')

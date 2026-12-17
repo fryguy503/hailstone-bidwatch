@@ -96,6 +96,8 @@ local function fit(s,px,space)
     if measure(s,px)<=space then return s end
     local n=math.max(0,math.floor(#s*space/math.max(1,measure(s,px)))-2)
     while n>0 and measure(s:sub(1,n)..'...',px)>space do n=n-1 end
+    -- A truncated item label must end on a full character.
+    while n>0 and n<#s and s:byte(n+1)&0xc0==0x80 do n=n-1 end
     return s:sub(1,n)..'...'
 end
 local function right(x,y,s,c,px)
@@ -146,19 +148,26 @@ function V.divider()
     line(x-19,y,x+I.GetContentRegionAvail()+19,y,rule)
     I.Dummy(0,1)
 end
+local function minimizeButton()
+    local x,y=I.GetCursorScreenPos()
+    local hit=V.button('##minimize','quiet',33,30)
+    line(x+11,y+16,x+22,y+16,dim,1.7)
+    if I.IsItemHovered() then I.SetTooltip('%s','Minimize Bidwatch') end
+    return hit
+end
 function V.brand(tour,complete,tools,settings)
     local x,y=I.GetCursorScreenPos()
     local w=I.GetContentRegionAvail()
     paint(x-19,y-13,w+38,54,shelf,9)
     gavel(x+1,y+8,gold)
     label(x+26,y+4,'Bidwatch',gold,22)
-    local exit=false
+    local exit,minimize=false,false
     if tools then
-        I.SetCursorPosX(I.GetCursorPosX()+math.floor((w-387)/2))
+        I.SetCursorPosX(I.GetCursorPosX()+math.floor((w-465)/2))
         tools()
         I.SameLine()
     elseif settings then
-        V.alignRight(137)
+        V.alignRight(179)
         if V.button('Settings##head','tab',95,30) then settings() end
         I.SameLine()
     end
@@ -166,11 +175,15 @@ function V.brand(tour,complete,tools,settings)
         right(x+w,y+8,'Practice',dim,14)
         I.Dummy(0,30)
     else
-        V.alignRight(tour and 96 or 33)
+        V.alignRight(tour and 96 or 75)
+        if not tour then
+            minimize=minimizeButton()
+            I.SameLine()
+        end
         exit=V.button(tour and 'Skip tour' or 'x##hide','quiet',tour and 96 or 33,30)
     end
     V.divider()
-    return exit
+    return exit,minimize
 end
 function V.settingsHeader(character,live)
     local x,y=I.GetCursorScreenPos()
@@ -184,12 +197,69 @@ function V.settingsHeader(character,live)
     end
     if w>545 then
         local info=live>0 and (character..'     /     '..live..' live') or character
-        right(x+w-126,y+8,fit(info,14,w-395),dim,14)
+        right(x+w-168,y+8,fit(info,14,w-437),dim,14)
     end
-    V.alignRight(104)
+    V.alignRight(146)
     local back=V.button('Done',nil,104,31)
+    I.SameLine()
+    local minimize=minimizeButton()
     V.divider()
-    return back
+    return back,minimize
+end
+
+-- Leave the painted area free of buttons so it doubles as a drag handle.
+local urgent=rgb(0xff9489)
+function V.strip(s,lot,reviews,image)
+    local x,y=I.GetCursorScreenPos()
+    local w=I.GetContentRegionAvail()
+    local wide=w>=422
+    local split=x+(wide and 107 or 61)
+    local left=split+12
+    local limit=x+w-82
+    if wide then
+        gavel(x+2,y+9,gold)
+        label(x+27,y,'Bidwatch',gold,15)
+    else gavel(x+17,y+1,gold) end
+    label(x+(wide and 27 or 6),y+19,s.live..' live',lot and green or dim,13)
+    line(split,y+1,split,y+33,rule)
+    if lot then
+        if wide then
+            art(lot.item,left,y+1,32,image)
+            left=left+42
+        end
+        local seconds=math.max(0,math.ceil(lot.deadline-s.now))
+        local c=seconds<=math.max(10,s.p.alert) and urgent or green
+        if s.p.showTimers then
+            local clock=('%02d:%02d'):format(seconds//60,seconds%60)
+            local span=measure(clock,16)+18
+            paint(limit-span,y+2,span,30,well,6)
+            label(limit-span+9,y+9,clock,c,16)
+            limit=limit-span-12
+        end
+        label(left,y,fit(lot.item,15,limit-left),ink,15)
+        local number='Lot #'..lot.id
+        label(left,y+19,number,dim,13)
+        local start=left+measure(number,13)+12
+        if s.p.showTimers and s.p.bars and limit-start>28 then
+            local progress=math.min(1,seconds/math.max(1,lot.deadline-lot.started))
+            paint(start,y+24,limit-start,3,rule,2)
+            paint(start,y+24,(limit-start)*progress,3,c,2)
+        end
+    elseif reviews>0 then
+        label(left,y+9,fit(reviews..' in review',15,limit-left),gold,15)
+    else
+        label(left,y+9,fit('No live auctions',15,limit-left),dim,15)
+    end
+    V.alignRight(71)
+    local bx,by=I.GetCursorScreenPos()
+    local restore=V.button('##restore','selected',34,32)
+    line(bx+11,by+16,bx+23,by+16,gold,1.7)
+    line(bx+17,by+10,bx+17,by+22,gold,1.7)
+    if I.IsItemHovered() then I.SetTooltip('%s','Restore Bidwatch') end
+    I.SameLine()
+    local hide=V.button('x##hide','quiet',28,32)
+    if I.IsItemHovered() then I.SetTooltip('%s','Hide Bidwatch') end
+    return hide,restore
 end
 
 function V.settingStatus(status,message,changed,w)

@@ -15,7 +15,7 @@ local groups={
         {'Channels','Bid channels','\u{f086}','Choose where bids count and where announcements go.','overrides sources route chat raid guild group location zone range price floor tell mapping'},
         {'Timers','Timers','\u{f017}','Set the bidding window and countdown calls.','deadline fixed hard quiet duration rolling extend extension seconds announcement chat send warning'},
         {'Triggers','Trigger words','\u{f120}','Set the chat commands bidders use.','triggers commands bid pass aliases keyword'},
-        {'Eligibility','Eligibility','\u{f0c0}','Control priority and who may bid.','main trio mt alt attendance epgp cap penalty reserve player character bonus priority effort points win limit'},
+        {'Eligibility','Eligibility','\u{f0c0}','Control priority and who may bid.','main trio mt main alt ma bidding rank tier attendance epgp cap penalty reserve player character bonus priority effort points win limit'},
         {'Passing','Passing','\u{f05e}','Set the withdrawal and re-entry rules.','pass leader lock cutoff rejoin withdraw'},
         {'Profiles','Rule presets','\u{f1de}','Reuse auction rules across raid nights.','profile store load delete saved templates'}},
     {page='Officers',name='Officers',draw=officers,
@@ -172,7 +172,9 @@ end
 
 function Settings.draw(ui,width)
     local s=ui.s
-    if V.settingsHeader(s.name,s.live) then
+    local done,minimize=V.settingsHeader(s.name,s.live)
+    if minimize then return true end
+    if done then
         if not equal(s.db.rules,s.draft) then s.message='Unsaved rules kept in Settings for this session.' end
         s.page=ui.returnTo or 'Live'
         ui.returnTo=nil

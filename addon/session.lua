@@ -148,6 +148,12 @@ function S:send(channel,text,target,expires,link)
     return true
 end
 
+local function monitored(s,id,channel)
+    local l=s.db.lots[id]
+    if l and l.status=='live' and l.rules.channels[channel] then return l end
+end
+local collision='Another auction uses this lot number and channel. Choose another bid channel or ask the lead to renumber.'
+
 local function obsolete(s,q)
     if not q.lot then return false end
     local l=s.db.lots[q.lot]
@@ -165,6 +171,8 @@ function S:drain()
         local q=table.remove(self.queue,1)
         if obsolete(self,q) then
             -- The lot changed while this message waited behind other chat.
+        elseif q.remoteId and monitored(self,q.remoteId,q.channel) then
+            self.message=collision
         elseif q.expires>self.now then
             -- Never keep a numbered command in the queue. Slots can move
             -- between two fragments of the same officer proposal.
@@ -679,7 +687,17 @@ end
 function S:bidRules(id,invitation)
     if invitation and invitation.id==id then return invitation end
     local l=self.db.lots[id]
-    return l and l.rules or self.outgoing[id] or self.db.rules
+    if not l or l.status~='live' then return self.outgoing[id] or self.db.rules end
+    -- Keep the preview tied to this lot without writing an id into the
+    -- frozen rules (which also feed officer sync). Refresh clears this cache.
+    local policy=self.viewCache.bidRules
+    if not policy or policy.id~=id then
+        local r=l.rules
+        policy={id=id,bidWord=r.bidWord,passWord=r.passWord,canPass=r.canPass,
+            alt=r.alt,ma=r.ma or 'disabled'}
+        self.viewCache.bidRules=policy
+    end
+    return policy
 end
 
 function S:submit(id,amount,tag,char,channel,first,second,invitation)
@@ -694,10 +712,24 @@ function S:submit(id,amount,tag,char,channel,first,second,invitation)
         return self:result(nil,'Enter two distinct officers.')
     end
     local targets=channel=='tell' and second~='' and {first,second} or {first}
+    local localCopy=channel~='tell'
     for _,name in ipairs(targets) do
         local line,why=C.send(channel,text,name,self:slots()[channel])
         if not line then return self:result(nil,why) end
+        if name:lower()==self.name:lower() then localCopy=true end
         commands[#commands+1]={channel=channel,target=name,text=text,expires=self.now+5,bidder=true}
+    end
+    if localCopy then
+        -- An echo has no auctioneer field. Never send a selected remote bid
+        -- into our own identically numbered lot, except for our paired lead.
+        local l=monitored(self,id,channel)
+        local remote=rules.name and rules.name:lower()~=self.name:lower()
+        if l and remote and not (l.rules.dual and l.rules.lead:lower()==rules.name:lower()
+            and l.item==rules.item) then return self:result(nil,collision) end
+        for _,q in ipairs(commands) do
+            if l then q.lot,q.round,q.status=id,l.round,'live'
+            elseif remote then q.remoteId=id end
+        end
     end
     if #self.queue+#commands>40 then return self:result(nil,'Wait for pending messages.') end
     -- Do not let a revision or withdrawal overtake either copy of an earlier bid.
@@ -710,7 +742,14 @@ function S:submit(id,amount,tag,char,channel,first,second,invitation)
     if amount then
         local bid,pass=C.words(rules)
         local sent={id=id,text=text,channel=channel,first=first,second=second,bidWord=bid,passWord=pass}
-        if rules.id==id then sent.canPass,sent.alt=rules.canPass,rules.alt end
+        if rules.id==id then
+            sent.canPass,sent.alt,sent.ma=rules.canPass,rules.alt,rules.ma
+            sent.name,sent.item=rules.name,rules.item
+        else
+            -- A manually addressed bid has no known lot restrictions. Keep
+            -- every declaration available for the bidder's next revision.
+            sent.ma='free'
+        end
         self.outgoing[id]=sent
     else
         self.outgoing[id]=nil
@@ -732,6 +771,7 @@ end
 -- An opening announcement is only a suggestion for the local bid form. No
 -- chat command runs until a player reviews the offer and chooses Send.
 function S:opening(msg,link)
+    if msg.sender:lower()==self.name:lower() then return end
     if msg.slot and msg.slot~=self:slots()[msg.channel] or msg.channel==self.p.officerChannel then return end
     local invite=Calls.invitation(msg,link,self.now,self:slots(),self.p.officerChannel)
     if not invite then return end
@@ -775,17 +815,39 @@ function S:line(line,lookup,extract,parse)
         end
         return
     end
-    local msg=C.parse(line)
+    -- Both typed and panel bids arrive here. Never count a queued command
+    -- before the client actually echoes it (for instance after leaving raid).
+    local msg=C.parse(line) or self.live>0 and C.selfBid(line,self.name)
     if not msg then return end
     if msg.slot and msg.slot~=self:slots()[msg.channel] then return end
-    if msg.channel==self.p.officerChannel then return self:officer(msg) end
+    local own=msg.sender:lower()==self.name:lower()
+    if msg.channel==self.p.officerChannel then
+        if not own then return self:officer(msg) end
+        return
+    end
     if self.p.showIncoming and msg.text:match('^Bidwatch #%d+ | ') then return self:opening(msg) end
     local l=self.db.lots[C.commandLot(msg.text)]
-    if not l then return end
+    if not l or (own and (l.status~='live' or not l.rules.channels[msg.channel])) then return end
     local b=C.command(msg.text,l.rules)
     if not b or b.id~=l.id then return end
+    if own then
+        -- A second copy (notably a self tell) must not turn an accepted
+        -- bid into a decline in the audit log or restart the quiet period.
+        local key=self.name:lower()
+        local prev=l.bids[key]
+        if b.pass and l.passed[key] then return end
+        -- A claim stores the method's charge instead of the placeholder in chat.
+        if prev and not b.pass and (prev.amount==b.amount or E.kind(l.rules.method)=='claim') and prev.tag==(b.tag or 'Main')
+            and prev.char:lower()==(b.char or self.name):lower() then return end
+        msg.sender=self.name
+    end
     b.channel,b.sender=msg.channel,msg.sender
-    return self:bid(attach(b,lookup))
+    local result,why=self:bid(attach(b,lookup))
+    local sent=self.outgoing[l.id]
+    if result and own and b.pass and sent and sent.channel==b.channel and not sent.name then
+        self.outgoing[l.id]=nil
+    end
+    return result,why
 end
 
 return S

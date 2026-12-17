@@ -68,6 +68,7 @@ function E.defaults()
         place="any", distance=150, raise="fixed", multiple=1, threshold=100, high=10,
         canPass=true, rejoin=true, leaderPass=true, cutoff=0,
         alt="free", cap=75, penalty=20, mainFirst=false,
+        ma="disabled", maCap=75, maPenalty=20, maPriority="middle",
         tie="review", edits="higher", attendance=0, winLimit=0, percent=10, rollMax=100, recipient="",
     }
 end
@@ -84,12 +85,15 @@ local limits = {
     hard={0,86400}, distance={1,100000}, multiple={1,maxPoints},
     threshold={1,maxPoints}, high={1,maxPoints}, cutoff={0,86400},
     cap={1,maxPoints}, penalty={0,99}, attendance={0,100}, winLimit={0,10000},
+    maCap={1,maxPoints}, maPenalty={0,99},
     percent={1,100}, rollMax={1,maxPoints},
 }
+local biddingModes={cap=true,penalty=true,disabled=true,free=true}
 local options = {
     place={any=true,raid=true,zone=true,range=true},
     raise={fixed=true,percent=true,tiered=true,match=true},
-    alt={cap=true,penalty=true,disabled=true,free=true},
+    alt=biddingModes, ma=biddingModes,
+    maPriority={middle=true,main=true,alt=true},
     tie={review=true,earliest=true,attendance=true},
     edits={higher=true,first=true,latest=true},
     method=kinds,
@@ -283,7 +287,20 @@ end
 
 local function event(s,l,kind,text)
     if not l.rules.announce then return end
-    s.pending[#s.pending+1]={id=l.id,kind=kind,channel=l.rules.output,text="Lot #"..l.id.." "..text}
+    local prefix="Lot #"..l.id.." "
+    -- Keep the entire timer instruction within the chat budget, even for
+    -- unusually long names. Never interpolate an item as a chat substitution.
+    local name=l.item
+    if not name:find("%c") and not name:find("${",1,true) and not name:find("%%[TtMmSsOoPpRr]") then
+        local limit=512-#prefix-#text-3
+        if #name>limit then
+            local stop=limit-2
+            while stop>1 and name:byte(stop)>=128 and name:byte(stop)<192 do stop=stop-1 end
+            name=name:sub(1,stop-1).."..."
+        end
+        prefix=prefix.."["..name.."] "
+    end
+    s.pending[#s.pending+1]={id=l.id,kind=kind,channel=l.rules.output,text=prefix..text}
 end
 
 -- Multiple state changes can arrive before the host drains the next tick.
@@ -399,10 +416,19 @@ function E.rolloff(s,id,now)
     return l
 end
 
-local tags={mt="MT",alt="Alt",main="Main"}
-local function declaration(input)
+-- Existing queued and open lots can still have the pre-MA rule table.
+function E.maEnabled(r)
+    return r.ma~=nil and r.ma~="disabled"
+end
+
+local tags={mt="MT",ma="MA",alt="Alt",main="Main"}
+local function declaration(r,input)
     if input==nil or input=="" then return "Main" end
-    if type(input)=="string" then return tags[input:lower()] end
+    local tag=type(input)=="string" and tags[input:lower()]
+    if not tag then return nil,"Declare Main, MT, MA or Alt" end
+    if tag=="MA" and not E.maEnabled(r) then return nil,"Main Alt bidding is off" end
+    if tag=="Alt" and r.alt=="disabled" then return nil,"Alt bidding is off" end
+    return tag
 end
 
 local function identify(s,l,input,pass)
@@ -411,14 +437,11 @@ local function identify(s,l,input,pass)
     local char=input.sender
     if not pass and input.char~=nil and input.char~="" then char=input.char end
     if not nameKey(char) then return nil,"Invalid recipient" end
-    local tag=pass and "Main" or declaration(input.tag)
-    if not tag then return nil,"Declare Main, MT or Alt" end
+    local tag,why=declaration(l.rules,pass and "Main" or input.tag)
+    if not tag then return nil,why end
     local p=E.player(s,char)
-    if not pass then
-        if tag=="Alt" and l.rules.alt=="disabled" then return nil,"Alt bidding is off" end
-        if l.rules.attendance>0 and (not p or p.attendance<l.rules.attendance) then
-            return nil,"Attendance below minimum or unknown"
-        end
+    if not pass and l.rules.attendance>0 and (not p or p.attendance<l.rules.attendance) then
+        return nil,"Attendance below minimum or unknown"
     end
     local row={sender=input.sender,tag=tag,char=char,channel=input.channel,attendance=p and p.attendance or 0}
     row.verified=not needsVerification(row)
@@ -442,8 +465,16 @@ local function wins(s,sender)
     return n
 end
 
+local function capError(r,tag,amount)
+    if tag=="Alt" and r.alt=="cap" and amount>r.cap then return "Alt cap is "..r.cap end
+    if tag=="MA" and r.ma=="cap" and amount>r.maCap then return "MA cap is "..r.maCap end
+end
+
 local function bonusFactor(r,tag)
-    return r.alt=="penalty" and tag=="Alt" and r.method~="platinum" and 100-r.penalty or 100
+    if r.method=="platinum" then return 100 end
+    if tag=="Alt" and r.alt=="penalty" then return 100-r.penalty end
+    if tag=="MA" and r.ma=="penalty" then return 100-r.maPenalty end
+    return 100
 end
 
 local function unweight(r,tag,points)
@@ -451,7 +482,12 @@ local function unweight(r,tag,points)
 end
 
 local function tier(r,tag)
-    return tag=="Alt" and (r.mainFirst or r.method=="plusone") and 1 or 0
+    if E.maEnabled(r) and r.maPriority=="middle" then
+        if tag=="MA" then return 1 end
+        return tag=="Alt" and 2 or 0
+    end
+    local alt=tag=="Alt" or (tag=="MA" and r.maPriority=="alt")
+    return alt and (r.mainFirst or r.method=="plusone") and 1 or 0
 end
 
 local manual={fixed=true,percent=true,attendance=true,council=true}
@@ -549,15 +585,15 @@ end
 function E.nextOffer(l,ch,sender,declared)
     if not l or not l.rules.channels[ch] then return nil,"Channel not enabled" end
     local r,route=l.rules,routeFor(l.rules,ch)
+    local tag,why=declaration(r,declared)
+    if not tag then return nil,why end
     local kind=kinds[r.method]
     if kind=="roll" then return 0 end
     if kind=="claim" then return route.min end
     local key=nameKey(sender)
-    local tag=declaration(declared)
-    if not tag then return nil,"Declare Main, MT or Alt" end
     local required=route.min
     if kind=="public" then
-        -- A main-first opening has independent public floors for the two tiers.
+        -- Other tiers cannot raise this bidder's public floor.
         local target,top=tier(r,tag),nil
         for _,row in pairs(l.bids) do
             if row.tier==target and (not top or row.score>top) then top=row.score end
@@ -618,12 +654,11 @@ local function qualify(s,l,row,p,input,route,winCount)
         if amount%route.multiple~=0 then return nil,"Bid in multiples of "..route.multiple end
         if method=="platinum" then currency="pp" end
     end
-    local minimumCharge=method=="percent" and floor or amount
-    if row.tag=="Alt" and r.alt=="cap" and currency=="DKP" and minimumCharge>r.cap then
-        return nil,"Alt cap is "..r.cap
-    end
-    if row.tag=="Alt" and r.alt=="penalty" and currency=="DKP" then
-        score=math.floor(score*bonusFactor(r,row.tag)/100)
+    if currency=="DKP" then
+        local err=capError(r,row.tag,method=="percent" and floor or amount)
+        if err then return nil,err end
+        local factor=bonusFactor(r,row.tag)
+        if factor<100 then score=math.floor(score*factor/100) end
     end
     row.amount,row.score,row.cost,row.group=amount,score,cost,group
     row.tier,row.floor,row.currency=tier(r,row.tag),floor,currency
@@ -725,9 +760,8 @@ function E.setCost(s,id,amount)
     local winner=E.winner(s,id)
     if not winner or E.pending(s,id)>0 then return nil,"Verify bids and choose the winner first" end
     if not integer(amount,winner.floor,maxPoints) then return nil,"Enter a whole charge at least "..winner.floor end
-    if winner.tag=="Alt" and l.rules.alt=="cap" and amount>l.rules.cap then
-        return nil,"Alt cap is "..l.rules.cap
-    end
+    local err=capError(l.rules,winner.tag,amount)
+    if err then return nil,err end
     if amount~=l.manualCost then
         l.manualCost=amount
         invalidateReview(l)
@@ -776,12 +810,14 @@ function E.record(s,id)
     local l=s.lots[id]
     if not l then return nil,"Unknown lot" end
     local winner=E.winner(s,id)
-    -- Old records had no trigger fields. Include only customized words so a
-    -- default lot still compares equal to the same lot on an older monitor.
+    -- Older monitors omitted default trigger words and had no MA fields.
     local rules={}
     for k,v in pairs(l.rules) do rules[k]=v end
     if rules.bidWord==defaultBid then rules.bidWord=nil end
     if rules.passWord==defaultPass then rules.passWord=nil end
+    if not E.maEnabled(rules) then
+        rules.ma,rules.maPriority,rules.maCap,rules.maPenalty=nil,nil,nil,nil
+    end
     -- A delayed approval from a previous close must not match a reopened lot.
     -- The exact optional link distinguishes items sharing a display name.
     return canonical({l.id,l.round,l.item,rules,comparable(l,l.bids),l.passed,comparable(l,l.excluded),

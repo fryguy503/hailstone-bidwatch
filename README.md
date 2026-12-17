@@ -2,7 +2,7 @@
 
 Run concurrent loot auctions on Hailstone. Switch between Auction desk, Multi-lot board and Raid mini without interrupting active bids or timers. Each character keeps its own layout.
 
-**[Get Bidwatch 1.1.2](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.1.2)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
+**[Get Bidwatch 1.2.0](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.2.0)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
 
 A raid leader can run the whole auction. Bidders can join using ordinary chat messages. The optional bidder window prepares bids and withdrawals. Your guild keeps its existing DKP site and officers confirm eligibility.
 
@@ -15,6 +15,8 @@ A raid leader can run the whole auction. Bidders can join using ordinary chat me
 5. In **Live**, choose **Announce in raid** and confirm when ready. Skip this if you already enabled automatic calls. For lot 1, a player could type `/rsay !bid 1 35`, raise with `/rsay !bid 1 50 MT` or withdraw with `/rsay !pass 1`. At close, check declarations and points with your guild, then confirm **Award**. The result appears in **Ledger**.
 
 Automatic chat starts off. To send openings, enabled timer calls and awards, turn on **Settings → Timers → Send automatic chat messages**. This character setting takes effect immediately. Manual announcements, bids, passes, officer sync and results can send chat independently. Check that your messages arrived.
+
+Timer messages identify the item even when several auctions share a channel. For example, `Lot #9 [Frostweave Crown] extended, 118s left` and `Lot #9 [Frostweave Crown] bidding closed`. Countdowns and free-roll calls use the same format. Very long names are shortened and names containing unsafe chat substitutions are omitted.
 
 ## Find a setting
 
@@ -41,12 +43,16 @@ To switch to simple bidding, choose **Bids & raises → Load simple defaults →
 
 ## Personal layouts
 
+Click **−** to minimize Bidwatch to a draggable bar. It shows the live count, the next item to close and its countdown. Bids and timers keep running. Click **+** to return to the same page and unfinished form. **Remember last state** also remembers the minimized bar across launches. Raid mini remains a separate layout.
+
 | Command | What it opens |
 | --- | --- |
 | `/bidwatch tour` | Start or replay the practice auction |
 | `/bidwatch desk` | Item queue and detailed standings, history, frozen rules, clock and review |
 | `/bidwatch board` | One to four columns of concurrent auctions. Inspect a lot to open its desk |
 | `/bidwatch mini` | Compact lot picker, or side-by-side officer queue and bidder form in the wide full interface |
+| `/bidwatch minimize` | Show the countdown bar |
+| `/bidwatch restore` | Return to the full window |
 | `/bidwatch settings` | **Layout** under Personal |
 | `/bidwatch rules` | **Bids & raises** under Auction defaults |
 | `/bidwatch officers` | **Officer channel** under Officers |
@@ -91,7 +97,9 @@ Check the summary beside the form or below it in narrow windows. Choose **Queue*
 
 ## How players bid
 
-Players can bid in the announced channel without installing Bidwatch. Include the lot number so each bid or withdrawal goes to the right item. Officers running an auction can record their own offers in **Intake** because Bidwatch ignores outgoing chat echoes.
+Players can bid in the announced channel without installing Bidwatch. Include the lot number so each bid or withdrawal goes to the right item.
+
+**Auctioneers can bid on their own lots.** Type the same commands as everyone else or choose **Bid** on the live lot. The form uses the current offer's channel, recipient and designation when you raise. Bidwatch checks your message when it appears in chat. Check the standings after sending. If a message never appears, use **Intake → Use my name** to record it. Both paths enforce the lot rules. Coordinate lot numbers across auctioneers sharing a channel, since a typed bid identifies only the lot number.
 
 These examples use raid chat and the default commands for lot 6.
 
@@ -99,6 +107,7 @@ These examples use raid chat and the default commands for lot 6.
 | --- | --- |
 | Bid 85 DKP for your main | `/rsay !bid 6 85` |
 | Declare Main Trio | `/rsay !bid 6 90 MT` |
+| Declare Main Alt when enabled | `/rsay !bid 6 50 MA` |
 | Declare an alt | `/rsay !bid 6 95 Alt` |
 | Bid for another character | `/rsay !bid 6 100 MT for Kestrel` |
 | Withdraw your offer if allowed | `/rsay !pass 6` |
@@ -113,7 +122,13 @@ Choose **Fill** on the **Bid** page to use the announced amount, lot, destinatio
 
 Use your guild's usual DKP site to check points and eligibility. Enter its public HTTPS address under **Settings → Character → Guild DKP site** and choose **Save site address** to show the link in the bid and review forms. That address stays local. Bidwatch never contacts the site, links characters, imports balances, reserves points, deducts points or updates a guild database. The ledger records the agreed price for the officer who posts results.
 
-Each sending character gets an independent bid on each lot. A revision changes that sender's offer. Pass removes it. Any character can claim Main, MT (Main Trio) or Alt. At close, officers must check each MT or Alt declaration and each bid for another recipient, including losing offers. Open **Review** to find pending lots. Verify the sender and recipient, or exclude the offer. The winner and payable price are recalculated after an exclusion. **Exclude an ineligible bid** on the lot also covers incorrect ordinary Main offers. Review again after reopening.
+Each sending character gets an independent bid on each lot. A revision changes that sender's offer. Pass removes it. At close, officers must check each MT (Main Trio), MA (Main Alt) or Alt declaration and each bid for another recipient, including losing offers. Open **Review** to find pending lots. Verify the sender and recipient, or exclude the offer. The winner and payable price are recalculated after an exclusion. **Exclude an ineligible bid** on the lot also covers incorrect ordinary Main offers. Review again after reopening.
+
+### Main Alt priority
+
+Main Alt is off by default. In **Settings → Eligibility → Main Alt (MA) bidding**, choose **Unrestricted**, **Maximum bid** or **Ranking penalty**, then **Save rules**. MA has its own cap or percentage penalty, independent of Alt. Use **New lot → Advanced options → Auction → Bid designations** to change just one item. Update all officers to 1.2.0 before syncing these rules.
+
+**Between Main and Alt** ranks Main and MT first, MA second and Alt third. For example, a 40 DKP Main beats a 60 MA and an 80 Alt. If the Main passes, the MA leads. Each tier has its own minimum raise in open bidding. Switching tags still respects the sender's revision rules. **Same as Main** and **Same as Alt** share the selected tier under your usual priority settings. Check **Bid priority** for the resulting order.
 
 No local record can decide whether two characters belong to the same person or whether someone has sufficient DKP across simultaneous auctions. Officers check those cases externally. The default Alt policy is unrestricted. Optional caps, ranking penalties and main-first rules apply to declared bids.
 
@@ -178,7 +193,7 @@ Public reports omit losing offers. Formats include Discord, plain text, player t
 
 For a shared destination, the officer with the webhook keeps it private. Other officers can send a public report to the officer channel for review, up to 4,096 bytes per report. The owner verifies it under **Settings → Inbox**, chooses **Export received report**, and decides whether to post. No webhook URL travels through Bidwatch. The script does not provide a hosted invitation service.
 
-Download and extract [Bidwatch-Report-1.1.2.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.1.2/Bidwatch-Report-1.1.2.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
+Download and extract [Bidwatch-Report-1.2.0.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.2.0/Bidwatch-Report-1.2.0.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
 
 ```text
 python tools/report.py path/to/character-report.lua

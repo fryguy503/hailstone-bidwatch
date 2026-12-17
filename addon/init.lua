@@ -29,6 +29,7 @@ end
 
 local function now() return mq.gettime()/1000 end
 local s=S.new(name,now(),saved,{items=Items.new(mq,hs),watch=Channels.new(hs,now)})
+if not s.visible or s.p.launch~='last' then s.p.minimized=false end
 local function locate(sender)
     local party=hs.raid()
     if party and party.active then
@@ -60,9 +61,10 @@ end
 
 -- The script can stop before the next autosave. Save each real transition
 -- while the host still accepts writes, including a close from the UI.
-local function setVisible(open)
-    if s.visible==open then return end
-    s.visible,s.dirty=open,true
+local function setVisible(open,minimized)
+    minimized=open and minimized or false
+    if s.visible==open and s.p.minimized==minimized then return end
+    s.visible,s.p.minimized,s.dirty=open,minimized,true
     save()
 end
 
@@ -85,14 +87,21 @@ local function navigate(verb,...)
         if panel:settings(pages[verb]) then return end
         s.page=pages[verb]
         if verb=='new' then panel:prepare(table.concat({...},' ')) end
-        if verb=='bid' and tonumber((...)) then panel.number=tonumber((...)); panel.invitation=nil; panel.manualBid=true end
-    else s.message='Use /bidwatch tour, desk, board, mini, new, start, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
+        if verb=='bid' and tonumber((...)) then
+            local id=tonumber((...))
+            local lot=s.db.lots[id]
+            if lot and lot.status=='live' then panel:fillLot(lot)
+            else panel.number,panel.invitation,panel.manualBid=id,nil,true end
+        end
+    else s.message='Use /bidwatch minimize, restore, tour, desk, board, mini, new, start, bid, intake, rules, review, unrolled, officers, ledger or settings.' end
 end
 
 mq.bind('/bidwatch',function(verb,...)
     verb=(verb or ''):lower()
     if verb=='' then return setVisible(not s.visible) end
     if verb=='hide' then return setVisible(false) end
+    if verb=='minimize' then return setVisible(true,true) end
+    if verb=='restore' then return setVisible(true) end
     if verb=='save' then s.dirty=true; return save() end
     navigate(verb,...)
     setVisible(true)

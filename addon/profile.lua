@@ -24,7 +24,7 @@ function P.preferences(existing)
         compactAt=0, boardAt=0, columns=3, alert=10, extension=15, focusNew=false, simple=not existing,
         tourDone=existing or false, announce=false, officerChannel='', slots={}, outChannel=existing and 'tell' or 'raid',
         receiver='', witness='', tag='Main', quickStep=5, label='Raid night',
-        format='Discord', detail=false, sessionOnly=true, launch='last',
+        format='Discord', detail=false, sessionOnly=true, launch='last', minimized=false,
         confirmBids=false, confirmPass=true, pinnedOnly=false, showIncoming=true, quick=true,
         lastAward=true, showRules=true, alertNew=false, autoCollect=true, pairOnly=false, skipDuplicates=false
     }
@@ -56,6 +56,9 @@ function P.encode(r)
     local bid,pass=E.words(r)
     for _,k in ipairs(P.keys(d)) do
         local v = r[k]
+        -- An officer who turned MA off can still share ordinary auctions
+        -- with older monitors. Keep any unused MA controls local.
+        if (k=='maCap' or k=='maPenalty' or k=='maPriority') and not E.maEnabled(r) then v=nil end
         if k=='bidWord' then v=bid or v or d[k] end
         if k=='passWord' then v=pass or v or d[k] end
         if k=='channels' then
@@ -70,7 +73,7 @@ function P.encode(r)
                     fields[#fields+1]=name..'.'..key..'='..tostring(v[name][key])
                 end
             end
-        elseif v~=d[k] then
+        elseif v~=nil and v~=d[k] then
             fields[#fields+1]=k..'='..tostring(v)
         end
     end
@@ -130,10 +133,9 @@ function P.diff(old,new)
         for k,v in P.encode(r):gmatch(';([^=;]+)=([^;]*)') do out[k]=v end
         -- Show actual values even when BW2 omits them. The wire baseline
         -- and a new officer's default bidding method are different.
-        for k,v in pairs(r) do
-            if type(v)~='table' then out[k]=tostring(v) end
+        for k,v in pairs(E.defaults()) do
+            if out[k]==nil and type(v)~='table' then out[k]=tostring(v) end
         end
-        out.bidWord,out.passWord=E.words(r)
         return out
     end
     local a,b,changes=flat(old),flat(new),{}

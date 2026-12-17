@@ -2,7 +2,7 @@
 
 Run concurrent loot auctions on Hailstone. Switch between Auction desk, Multi-lot board and Raid mini without interrupting active bids or timers. Each character keeps its own layout.
 
-**[Get Bidwatch 1.2.0](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.2.0)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
+**[Get Bidwatch 1.2.1](https://github.com/fryguy503/hailstone-bidwatch/releases/tag/v1.2.1)** · [Settings](#find-a-setting) · [Player commands](#how-players-bid) · [Officer setup](#collect-loot-from-officer-chat) · [Discord reports](#reports-and-discord)
 
 A raid leader can run the whole auction. Bidders can join using ordinary chat messages. The optional bidder window prepares bids and withdrawals. Your guild keeps its existing DKP site and officers confirm eligibility.
 
@@ -199,7 +199,7 @@ Public reports omit losing offers. Formats include Discord, plain text, player t
 
 For a shared destination, the officer with the webhook keeps it private. Other officers can send a public report to the officer channel for review, up to 4,096 bytes per report. The owner verifies it under **Settings → Inbox**, chooses **Export received report**, and decides whether to post. No webhook URL travels through Bidwatch. The script does not provide a hosted invitation service.
 
-Download and extract [Bidwatch-Report-1.2.0.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.2.0/Bidwatch-Report-1.2.0.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
+Download and extract [Bidwatch-Report-1.2.1.zip](https://github.com/fryguy503/hailstone-bidwatch/releases/download/v1.2.1/Bidwatch-Report-1.2.1.zip) to use the optional Python 3 helper outside Hailstone. Run it from the extracted folder, substituting the exported file path.
 
 ```text
 python tools/report.py path/to/character-report.lua

@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 REPO = 'fryguy503/hailstone-bidwatch'
 SCRIPT = f'Bidwatch-{VERSION}.zip'
 REPORT = f'Bidwatch-Report-{VERSION}.zip'
